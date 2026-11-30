@@ -227,8 +227,17 @@ const transactionController = {
 
   getSawWoods: async (req, res) => {
     try {
-      const data = await TransactionModel.getSawWoods(req.query);
-      res.json({ success: true, data });
+      const result = await TransactionModel.getSawWoods(req.query);
+      res.json({
+        success: true,
+        data: result.rows,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: result.totalPages
+        }
+      });
     } catch (error) {
       console.error('Fetch Saw Woods Error:', error);
       res.status(500).json({ success: false, message: 'เกิดข้อผิดพลาดในการดึงข้อมูล' });
@@ -422,21 +431,18 @@ const transactionController = {
         return res.status(400).json({ success: false, message: 'ระบุพารามิเตอร์ไม่ครบถ้วน' });
       }
 
-      // ดึงข้อมูลจาก Model
-      const data = await TransactionModel.getWetWoods(req.query);
+      const result = await TransactionModel.getWetWoods(req.query);
 
-      // คำนวณ Grand Total ให้ Frontend ด้วยเลย
-      let total_amount = 0;
-      let total_volumn = 0;
-      data.forEach(row => {
-        total_amount += Number(row.amount) || 0;
-        total_volumn += Number(row.volumn) || 0;
-      });
-
-      res.json({ 
-        success: true, 
-        data,
-        grandTotal: { total_amount, total_volumn }
+      res.json({
+        success: true,
+        data: result.rows,
+        grandTotal: result.grandTotal,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: result.totalPages
+        }
       });
     } catch (error) {
       console.error('Fetch Wet Woods Error:', error);
@@ -454,20 +460,18 @@ const transactionController = {
       }
 
       // ดึงข้อมูลจาก Model
-      const data = await TransactionModel.getDryWoods(req.query);
+      const result = await TransactionModel.getDryWoods(req.query);
 
-      // คำนวณ Grand Total ให้ Frontend ด้วย
-      let total_amount = 0;
-      let total_volumn = 0;
-      data.forEach(row => {
-        total_amount += Number(row.amount) || 0;
-        total_volumn += Number(row.volumn) || 0;
-      });
-
-      res.json({ 
-        success: true, 
-        data,
-        grandTotal: { total_amount, total_volumn }
+      res.json({
+        success: true,
+        data: result.rows,
+        grandTotal: result.grandTotal,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: result.totalPages
+        }
       });
     } catch (error) {
       console.error('Fetch Dry Woods Error:', error);

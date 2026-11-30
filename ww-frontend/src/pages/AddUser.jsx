@@ -1,5 +1,5 @@
 // src/pages/AddUser.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Swal from 'sweetalert2';
 import apiFetch, { API_URL } from '../services/apiFetch';
 import { getUser } from '../utils/session';
@@ -20,7 +20,13 @@ export default function Users() {
   // ─── State สำหรับจัดการตารางและการค้นหา ───
   const [users, setUsers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [isFetchingUsers, setIsFetchingUsers] = useState(true);
+  const isInitDoneRef = useRef(false);
 
   // ─── State สำหรับ Modal (เพิ่ม/แก้ไข) ───
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -69,13 +75,19 @@ export default function Users() {
       try {
         const currentPath = window.location.pathname;
 
-        // ดึงข้อมูลสิทธิ์เมนู ตัวเลือก และรายการผู้ใช้งานพร้อมกัน
+        // ดึงข้อมูลสิทธิ์เมนู ตัวเลือก และรายการผู้ใช้งานหน้าแรกพร้อมกัน
+        const params = new URLSearchParams({
+          menu: currentPath,
+          page: '1',
+          limit: '20',
+          search: ''
+        });
         const [menuRes, branchRes, groupRes, deptRes, usersRes] = await Promise.all([
           apiFetch('/menus'),
           apiFetch(`/branches/allowed?menu=${currentPath}`),
           apiFetch('/master-options/groups'),
           apiFetch('/master-options/departments'),
-          apiFetch(`/auth/manage/users?menu=${currentPath}`)
+          apiFetch(`/auth/manage/users?${params.toString()}`)
         ]);
 
         if (!isMounted) return;
@@ -100,6 +112,9 @@ export default function Users() {
 
         if (usersRes?.success) {
           setUsers(usersRes.data || []);
+          setTotal(usersRes.pagination?.total ?? (usersRes.data?.length || 0));
+          setTotalPages(usersRes.pagination?.totalPages ?? 1);
+          isInitDoneRef.current = true;
         } else {
           Swal.fire({
             icon: 'warning',
@@ -109,6 +124,8 @@ export default function Users() {
             ...getSwalTheme()
           });
           setUsers([]);
+          setTotal(0);
+          setTotalPages(1);
         }
       } catch (error) {
         console.error('Error initializing users page:', error);
@@ -132,14 +149,27 @@ export default function Users() {
     };
   }, []);
 
-  // ฟังก์ชันโหลดตารางผู้ใช้งานใหม่ (หลังเพิ่ม/แก้ไข/ลบ)
-  const fetchUsers = async () => {
+  // ฟังก์ชันโหลดตารางผู้ใช้งานใหม่ (ตามหน้า / จำนวนต่อหน้า / คำค้นหา)
+  const fetchUsers = useCallback(async (targetPage = page, targetLimit = limit, targetSearch = debouncedSearch) => {
     setIsFetchingUsers(true);
     try {
       const currentPath = window.location.pathname;
-      const res = await apiFetch(`/auth/manage/users?menu=${currentPath}`);
+      const params = new URLSearchParams({
+        menu: currentPath,
+        page: String(targetPage),
+        limit: String(targetLimit),
+        search: targetSearch
+      });
+      const res = await apiFetch(`/auth/manage/users?${params.toString()}`);
       if (res?.success) {
-        setUsers(res.data || []);
+        const rows = res.data || [];
+        if (rows.length === 0 && targetPage > 1) {
+          setPage(targetPage - 1);
+          return;
+        }
+        setUsers(rows);
+        setTotal(res.pagination?.total ?? rows.length);
+        setTotalPages(res.pagination?.totalPages ?? 1);
       } else {
         Swal.fire({
           icon: 'warning',
@@ -149,6 +179,8 @@ export default function Users() {
           ...getSwalTheme()
         });
         setUsers([]);
+        setTotal(0);
+        setTotalPages(1);
       }
     } catch (error) {
       console.error('Error fetching users:', error);
@@ -161,7 +193,22 @@ export default function Users() {
     } finally {
       setIsFetchingUsers(false);
     }
-  };
+  }, [page, limit, debouncedSearch]);
+
+  // Debounce คำค้นหา 300ms เพื่อลดการยิง API ถี่เกินไป
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // โหลดข้อมูลใหม่เมื่อเปลี่ยนหน้า, จำนวนต่อหน้า หรือคำค้นหา
+  useEffect(() => {
+    if (!isInitDoneRef.current) return;
+    fetchUsers(page, limit, debouncedSearch);
+  }, [page, limit, debouncedSearch, fetchUsers]);
 
   // ─── 2. จัดการ Modal ───
   const resetAvatarState = () => {
@@ -455,13 +502,26 @@ export default function Users() {
     });
   };
 
-  // ─── ค้นหาข้อมูลแบบ Real-time (ป้องกันค่า null/undefined) ───
-  const filteredUsers = users.filter((user) => {
-    const q = searchQuery.toLowerCase();
-    const uname = (user.username || '').toLowerCase();
-    const fname = (user.fullname || '').toLowerCase();
-    return uname.includes(q) || fname.includes(q);
-  });
+  // คำนวณรายการเลขหน้าที่จะแสดงใน Pagination
+  const getPageNumbers = () => {
+    const pages = [];
+    const maxVisible = 5;
+    if (totalPages <= maxVisible + 2) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, page - 1);
+    const end = Math.min(totalPages - 1, page + 1);
+    if (start > 2) pages.push('...');
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push('...');
+    pages.push(totalPages);
+    return pages;
+  };
+
+  const startItem = total === 0 ? 0 : (page - 1) * limit + 1;
+  const endItem = Math.min(total, page * limit);
 
   return (
     <div className="p-4 md:p-6 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
@@ -526,14 +586,14 @@ export default function Users() {
                       <i className="fas fa-spinner fa-spin mr-2 text-blue-600"></i> กำลังโหลด...
                     </td>
                   </tr>
-                ) : filteredUsers.length === 0 ? (
+                ) : users.length === 0 ? (
                   <tr>
                     <td colSpan={permissions.can_edit || permissions.can_delete ? 7 : 6} className="p-8 text-center text-gray-500 dark:text-gray-400">
                       ไม่พบข้อมูลผู้ใช้งาน
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((u) => {
+                  users.map((u) => {
                     const isSelf = currentUser && Number(currentUser.id) === Number(u.id);
                     return (
                       <tr key={u.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
@@ -543,6 +603,7 @@ export default function Users() {
                               <img
                                 src={getAvatarUrl(u.avatar)}
                                 alt={u.fullname || u.username}
+                                loading="lazy"
                                 className="w-8 h-8 rounded-full object-cover border border-gray-200 dark:border-gray-600 shrink-0"
                               />
                             ) : (
@@ -622,6 +683,91 @@ export default function Users() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Pagination Bar */}
+          <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-300">
+            <div className="flex items-center gap-3">
+              <span>
+                แสดง <span className="font-semibold">{startItem}–{endItem}</span> จากทั้งหมด{' '}
+                <span className="font-semibold">{total}</span> รายการ
+              </span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="px-2.5 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+              >
+                <option value={10}>10 / หน้า</option>
+                <option value={20}>20 / หน้า</option>
+                <option value={50}>50 / หน้า</option>
+                <option value={100}>100 / หน้า</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPage(1)}
+                disabled={page <= 1 || isFetchingUsers}
+                className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                title="หน้าแรก"
+              >
+                <i className="fas fa-angle-double-left text-xs"></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1 || isFetchingUsers}
+                className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                title="ก่อนหน้า"
+              >
+                <i className="fas fa-angle-left text-xs"></i>
+              </button>
+
+              {getPageNumbers().map((p, idx) =>
+                p === '...' ? (
+                  <span key={`ellipsis-${idx}`} className="px-2 text-gray-400">
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPage(p)}
+                    disabled={isFetchingUsers}
+                    className={`min-w-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                      p === page
+                        ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                        : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages || isFetchingUsers}
+                className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                title="ถัดไป"
+              >
+                <i className="fas fa-angle-right text-xs"></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage(totalPages)}
+                disabled={page >= totalPages || isFetchingUsers}
+                className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                title="หน้าสุดท้าย"
+              >
+                <i className="fas fa-angle-double-right text-xs"></i>
+              </button>
+            </div>
           </div>
         </div>
 

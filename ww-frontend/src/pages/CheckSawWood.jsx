@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Swal from 'sweetalert2';
 import apiFetch from '../services/apiFetch';
 import escapeHtml from '../utils/escapeHtml';
@@ -15,15 +15,19 @@ export default function CheckSawWood() {
   const [data, setData] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  // 💡 เพิ่ม State สำหรับการแบ่งหน้า (Pagination)
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 50; // โชว์หน้าละ 50 รายการ เพื่อความลื่นไหล
+  // Server-Side Pagination
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [hasSearched, setHasSearched] = useState(false);
 
   // State สำหรับ Filters
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
   const [filters, setFilters] = useState({
     branch_id: '',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: new Date().toISOString().split('T')[0],
+    start_date: todayStr,
+    end_date: todayStr,
     transaction_type_id: '',
     log_wood_type_id: '',
     log_wood_eval_size_id: '',
@@ -31,6 +35,8 @@ export default function CheckSawWood() {
     saw_time_id: '',
     saw_wood_types_code: ''
   });
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
 
   // State สำหรับจับข้อความค้นหาในช่องเจ้าหนี้ (รถไม้)
   const [truckSearchText, setTruckSearchText] = useState('');
@@ -79,21 +85,28 @@ export default function CheckSawWood() {
     };
   };
 
-  const handleSearch = async () => {
+  const fetchSawWoods = useCallback(async (targetPage, targetLimit, showEmptyAlert = false) => {
     const themeParams = getSwalTheme();
-    if (!filters.branch_id || !filters.start_date || !filters.end_date) {
+    const currentFilters = filtersRef.current;
+    if (!currentFilters.branch_id || !currentFilters.start_date || !currentFilters.end_date) {
       return Swal.fire({ ...themeParams, title: 'แจ้งเตือน', text: 'กรุณาเลือกสาขาและช่วงวันที่ให้ครบถ้วน', icon: 'warning', confirmButtonColor: '#3b82f6' });
     }
-    
+
     setIsLoading(true);
     try {
-      const queryParams = new URLSearchParams(filters).toString();
+      const queryParams = new URLSearchParams({
+        ...currentFilters,
+        page: String(targetPage),
+        limit: String(targetLimit)
+      }).toString();
       const res = await apiFetch(`/transactions/saw-woods?${queryParams}`);
       if (res?.success) {
-        setData(res.data);
-        setCurrentPage(1); // 💡 รีเซ็ตกลับไปหน้า 1 เสมอเมื่อค้นหาใหม่
-        if (res.data.length === 0) {
-           Swal.fire({ ...themeParams, title: 'แจ้งเตือน', text: 'ไม่พบข้อมูลในช่วงเวลาที่เลือก', icon: 'info', confirmButtonColor: '#3b82f6' });
+        const rows = res.data || [];
+        setData(rows);
+        setTotal(res.pagination?.total ?? rows.length);
+        setTotalPages(res.pagination?.totalPages ?? 1);
+        if (showEmptyAlert && rows.length === 0) {
+          Swal.fire({ ...themeParams, title: 'แจ้งเตือน', text: 'ไม่พบข้อมูลในช่วงเวลาที่เลือก', icon: 'info', confirmButtonColor: '#3b82f6' });
         }
       } else {
         Swal.fire({ ...themeParams, title: 'ข้อผิดพลาด', text: res?.message || 'ไม่สามารถดึงข้อมูลได้', icon: 'error', confirmButtonColor: '#3b82f6' });
@@ -103,7 +116,21 @@ export default function CheckSawWood() {
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  const handleSearch = () => {
+    setHasSearched(true);
+    if (page !== 1) {
+      setPage(1);
+    } else {
+      fetchSawWoods(1, limit, true);
+    }
   };
+
+  useEffect(() => {
+    if (!hasSearched) return;
+    fetchSawWoods(page, limit, page === 1);
+  }, [page, limit, hasSearched, fetchSawWoods]);
 
   const viewDetails = async (barcode_id) => {
     const themeParams = getSwalTheme();
@@ -179,17 +206,31 @@ export default function CheckSawWood() {
 
   const selectedTruck = allTruckOptions.find(opt => String(opt.value) === String(filters.ws_customer_id)) || null;
 
-  // 💡 คำนวณข้อมูลที่จะตัดไปแสดงในตาราง (ตามหน้าที่เลือก)
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentData = data.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(data.length / itemsPerPage);
+  const getPageNumbers = () => {
+    const pages = [];
+    const maxVisible = 5;
+    if (totalPages <= maxVisible + 2) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, page - 1);
+    const end = Math.min(totalPages - 1, page + 1);
+    if (start > 2) pages.push('...');
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push('...');
+    pages.push(totalPages);
+    return pages;
+  };
+
+  const startItem = total === 0 ? 0 : (page - 1) * limit + 1;
+  const endItem = Math.min(total, page * limit);
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto flex flex-col min-h-[80vh] font-sans">
+    <div className="p-4 md:p-6 max-w-7xl mx-auto flex flex-col min-h-[80vh]">
       
       {/* ส่วนค้นหา */}
-      <div className="bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 mb-6 transition-colors duration-300">
+      <div className="relative z-20 bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 mb-6 transition-colors duration-300">
         <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-4 flex items-center gap-2">
           <i className="fas fa-search text-blue-600 dark:text-blue-400"></i> ตรวจสอบข้อมูลไม้เลื่อย
         </h2>
@@ -341,12 +382,17 @@ export default function CheckSawWood() {
               </tr>
             </thead>
             <tbody className="text-gray-800 dark:text-gray-200">
-              {data.length === 0 ? (
+              {isLoading ? (
+                <tr>
+                  <td colSpan="9" className="text-center py-8 text-gray-500 dark:text-gray-400">
+                    <i className="fas fa-spinner fa-spin mr-2 text-blue-600"></i> กำลังโหลดข้อมูล...
+                  </td>
+                </tr>
+              ) : data.length === 0 ? (
                 <tr><td colSpan="9" className="text-center py-8 text-gray-500 dark:text-gray-400">ไม่พบข้อมูล</td></tr>
               ) : (
-                // 💡 เปลี่ยนจาก data.map เป็น currentData.map 
-                currentData.map((row, index) => (
-                  <tr key={index} className="border-b dark:border-gray-700 hover:bg-blue-50/50 dark:hover:bg-gray-700/50 transition-colors">
+                data.map((row, index) => (
+                  <tr key={row.id ?? `${row.barcode_id}-${index}`} className="border-b dark:border-gray-700 hover:bg-blue-50/50 dark:hover:bg-gray-700/50 transition-colors">
                     <td className="px-4 py-3">{new Date(row.produce_date).toLocaleDateString('th-TH')}</td>
                     <td className="px-4 py-3">{row.branch_code}</td>
                     <td className="px-4 py-3 font-mono text-xs">{row.barcode_id}</td>
@@ -370,80 +416,90 @@ export default function CheckSawWood() {
           </table>
         </div>
         
-        {/* 💡 โซนปุ่มกดเปลี่ยนหน้า (Pagination Controls) ด้านล่างตาราง */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <div className="flex flex-wrap justify-between items-center w-full gap-4">
-              
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setCurrentPage(1)}
-                  disabled={currentPage === 1}
-                  className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
-                    currentPage === 1 
-                      ? 'bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500 cursor-not-allowed' 
-                      : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  « หน้าแรก
-                </button>
-                <button
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
-                  className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
-                    currentPage === 1 
-                      ? 'bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500 cursor-not-allowed' 
-                      : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  ‹ ก่อนหน้า
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-gray-700 dark:text-gray-300">หน้า</span>
-                <select
-                  value={currentPage}
-                  onChange={(e) => setCurrentPage(Number(e.target.value))}
-                  className="border border-gray-300 dark:border-gray-600 rounded-md py-1 px-2 text-sm outline-none focus:border-blue-500 font-semibold text-blue-700 dark:text-blue-400 bg-white dark:bg-gray-700"
-                >
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                    <option key={page} value={page}>
-                      {page}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-sm text-gray-700 dark:text-gray-300">จาก {totalPages}</span>
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages}
-                  className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
-                    currentPage === totalPages 
-                      ? 'bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500 cursor-not-allowed' 
-                      : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  ถัดไป ›
-                </button>
-                <button
-                  onClick={() => setCurrentPage(totalPages)}
-                  disabled={currentPage === totalPages}
-                  className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
-                    currentPage === totalPages 
-                      ? 'bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500 cursor-not-allowed' 
-                      : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  หน้าสุดท้าย »
-                </button>
-              </div>
-
-            </div>
+        {/* Pagination Bar */}
+        <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-300">
+          <div className="flex items-center gap-3">
+            <span>
+              แสดง <span className="font-semibold">{startItem}–{endItem}</span> จากทั้งหมด{' '}
+              <span className="font-semibold">{total}</span> รายการ
+            </span>
+            <select
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value));
+                setPage(1);
+              }}
+              className="px-2.5 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+            >
+              <option value={10}>10 / หน้า</option>
+              <option value={20}>20 / หน้า</option>
+              <option value={50}>50 / หน้า</option>
+              <option value={100}>100 / หน้า</option>
+            </select>
           </div>
-        )}
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPage(1)}
+              disabled={page <= 1 || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="หน้าแรก"
+            >
+              <i className="fas fa-angle-double-left text-xs"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="ก่อนหน้า"
+            >
+              <i className="fas fa-angle-left text-xs"></i>
+            </button>
+
+            {getPageNumbers().map((p, idx) =>
+              p === '...' ? (
+                <span key={`ellipsis-${idx}`} className="px-2 text-gray-400">
+                  ...
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPage(p)}
+                  disabled={isLoading}
+                  className={`min-w-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                    p === page
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                      : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  {p}
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="ถัดไป"
+            >
+              <i className="fas fa-angle-right text-xs"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="หน้าสุดท้าย"
+            >
+              <i className="fas fa-angle-double-right text-xs"></i>
+            </button>
+          </div>
+        </div>
 
       </div>
     </div>

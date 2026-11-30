@@ -280,10 +280,10 @@ export default function DryWoodCoverReport() {
               name="report_format" 
               value={filters.report_format} 
               onChange={handleFilterChange} 
-              className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none focus:border-orange-500 font-semibold text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 transition-colors"
+              className="w-full border border-orange-300 dark:border-orange-500/60 rounded-lg p-2 text-sm outline-none focus:border-orange-500 font-semibold text-orange-700 dark:text-orange-200 bg-orange-50 dark:bg-gray-700 transition-colors"
             >
-              <option value="1">แบบที่ 1 (จัดกลุ่มตามเกรดไม้)</option>
-              <option value="2">แบบที่ 2 (แยกตามพนักงาน)</option>
+              <option value="1" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 1 (จัดกลุ่มตามเกรดไม้)</option>
+              <option value="2" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 2 (แยกตามพนักงาน)</option>
             </select>
           </div>
         </div>

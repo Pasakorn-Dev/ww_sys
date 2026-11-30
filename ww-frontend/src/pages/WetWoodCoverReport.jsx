@@ -305,10 +305,10 @@ export default function WetWoodCoverReport() {
               name="report_format" 
               value={filters.report_format} 
               onChange={handleFilterChange} 
-              className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none focus:border-teal-500 font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30 transition-colors"
+              className="w-full border border-teal-300 dark:border-teal-500/60 rounded-lg p-2 text-sm outline-none focus:border-teal-500 font-semibold text-teal-700 dark:text-teal-200 bg-teal-50 dark:bg-gray-700 transition-colors"
             >
-              <option value="1">แบบที่ 1 (จัดกลุ่มตามประเภทไม้)</option>
-              <option value="2">แบบที่ 2 (แยกตามพนักงาน)</option>
+              <option value="1" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 1 (จัดกลุ่มตามประเภทไม้)</option>
+              <option value="2" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 2 (แยกตามพนักงาน)</option>
             </select>
           </div>
         </div>

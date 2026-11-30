@@ -517,9 +517,9 @@ export default function SawerPerformanceByLengthReport() {
           </div>
           <div className="flex flex-col">
             <label className="text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">รูปแบบรายงาน</label>
-            <select name="report_format" value={filters.report_format} onChange={handleFilterChange} className="w-full border border-gray-300 dark:border-gray-600 rounded-md p-2 text-sm outline-none bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-semibold transition-colors">
-              <option value="1">แบบที่ 1 (รวมยอดตามนายม้า)</option>
-              <option value="2">แบบที่ 2 (นายม้า + แยกชุดเลื่อย)</option>
+            <select name="report_format" value={filters.report_format} onChange={handleFilterChange} className="w-full border border-blue-300 dark:border-blue-500/60 rounded-md p-2 text-sm outline-none focus:border-blue-500 bg-blue-50 dark:bg-gray-700 text-blue-700 dark:text-blue-200 font-semibold transition-colors">
+              <option value="1" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 1 (รวมยอดตามนายม้า)</option>
+              <option value="2" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 2 (นายม้า + แยกชุดเลื่อย)</option>
             </select>
           </div>
         </div>

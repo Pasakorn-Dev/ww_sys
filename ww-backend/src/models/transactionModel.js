@@ -137,33 +137,77 @@ const TransactionModel = {
 
     await pool.query(query, params);
   },
-  // ─── 4. ดึงข้อมูลนับไม้เลื่อย พร้อมตัวกรอง ───
+  // ─── 4. ดึงข้อมูลนับไม้เลื่อย พร้อมตัวกรองและแบ่งหน้า ───
   getSawWoods: async (filters) => {
-    const { 
-      branch_id, start_date, end_date, 
-      transaction_type_id, log_wood_type_id, log_wood_eval_size_id, 
-      ws_customer_id, saw_time_id, saw_wood_types_code, barcode_id 
+    const {
+      branch_id, start_date, end_date,
+      transaction_type_id, log_wood_type_id, log_wood_eval_size_id,
+      ws_customer_id, saw_time_id, saw_wood_types_code, barcode_id,
+      page, limit
     } = filters;
 
-    let query = `
-      SELECT 
-        t.id, 
+    const fromAndJoins = `
+      FROM transaction_saw_woods t
+      LEFT JOIN master_log_wood_types lwt
+        ON t.branch_id = lwt.branch_id AND t.log_wood_type_id = lwt.old_id
+      LEFT JOIN master_log_wood_eval_sizes lwes
+        ON t.branch_id = lwes.branch_id AND t.log_wood_eval_size_id = lwes.old_id
+      LEFT JOIN master_truck_companies tc
+        ON t.branch_id = tc.branch_id AND t.ws_customer_id = tc.old_id
+      LEFT JOIN master_transaction_types tt
+        ON t.branch_id = tt.branch_id AND t.transaction_type_id = tt.old_id
+      LEFT JOIN master_saw_times st
+        ON t.branch_id = st.branch_id AND t.saw_time_id = st.old_id
+      LEFT JOIN master_wood_sizes ws
+        ON t.branch_id = ws.branch_id AND t.wood_size_id = ws.old_id
+      LEFT JOIN master_saw_wood_types swt
+        ON t.branch_id = swt.branch_id AND t.saw_wood_type_id = swt.old_id
+      LEFT JOIN branches b
+        ON t.branch_id = b.id
+      WHERE 1=1
+    `;
+
+    let where = '';
+    const params = [];
+    let paramIndex = 1;
+
+    // เงื่อนไขหลัก
+    if (branch_id) { where += ` AND t.branch_id = $${paramIndex++}`; params.push(branch_id); }
+    if (start_date && end_date) {
+      where += ` AND t.produce_date::date BETWEEN $${paramIndex++}::date AND $${paramIndex++}::date`;
+      params.push(start_date, end_date);
+    }
+
+    // เงื่อนไขเสริม
+    if (transaction_type_id) { where += ` AND t.transaction_type_id = $${paramIndex++}`; params.push(transaction_type_id); }
+    if (log_wood_type_id) { where += ` AND t.log_wood_type_id = $${paramIndex++}`; params.push(log_wood_type_id); }
+    if (log_wood_eval_size_id) { where += ` AND t.log_wood_eval_size_id = $${paramIndex++}`; params.push(log_wood_eval_size_id); }
+    if (ws_customer_id) { where += ` AND t.ws_customer_id = $${paramIndex++}`; params.push(ws_customer_id); }
+    if (saw_time_id) { where += ` AND t.saw_time_id = $${paramIndex++}`; params.push(saw_time_id); }
+    if (saw_wood_types_code) { where += ` AND swt.code ILIKE $${paramIndex++}`; params.push(`%${saw_wood_types_code}%`); }
+
+    // สำหรับดึงรายละเอียดตาม Barcode
+    if (barcode_id) { where += ` AND t.barcode_id = $${paramIndex++}`; params.push(barcode_id); }
+
+    const selectColumns = `
+      SELECT
+        t.id,
         t.branch_id,
-        t.produce_date, 
+        t.produce_date,
         b.branch_code,
         t.barcode_id,
         ws.wood_code,
         ws.grade,
         t.amount,
-        t.volumn, 
+        t.volumn,
         t.net_price,
-        
+
         tt.id as transaction_types_id,
         tt.name as transaction_types_name,
-        
+
         lwt.id as log_wood_types_id,
         lwt.name as log_wood_types_name,
-        
+
         lwes.id as log_wood_eval_sizes_id,
         lwes.name as log_wood_eval_sizes_name,
 
@@ -173,56 +217,56 @@ const TransactionModel = {
 
         st.id as saw_time_id,
         st.time_name as saw_time_name,
-        
+
         swt.id as saw_wood_types_id,
         swt.name as saw_wood_types_name,
         swt.code as saw_wood_types_code
-
-      FROM transaction_saw_woods t
-      LEFT JOIN master_log_wood_types lwt 
-        ON t.branch_id = lwt.branch_id AND t.log_wood_type_id = lwt.old_id
-      LEFT JOIN master_log_wood_eval_sizes lwes 
-        ON t.branch_id = lwes.branch_id AND t.log_wood_eval_size_id = lwes.old_id
-      LEFT JOIN master_truck_companies tc 
-        ON t.branch_id = tc.branch_id AND t.ws_customer_id = tc.old_id
-      LEFT JOIN master_transaction_types tt 
-        ON t.branch_id = tt.branch_id AND t.transaction_type_id = tt.old_id
-      LEFT JOIN master_saw_times st 
-        ON t.branch_id = st.branch_id AND t.saw_time_id = st.old_id
-      LEFT JOIN master_wood_sizes ws 
-        ON t.branch_id = ws.branch_id AND t.wood_size_id = ws.old_id
-      LEFT JOIN master_saw_wood_types swt 
-        ON t.branch_id = swt.branch_id AND t.saw_wood_type_id = swt.old_id
-      LEFT JOIN branches b 
-        ON t.branch_id = b.id
-      WHERE 1=1
     `;
 
-    const params = [];
-    let paramIndex = 1;
-
-    // เงื่อนไขหลัก
-    if (branch_id) { query += ` AND t.branch_id = $${paramIndex++}`; params.push(branch_id); }
-    if (start_date && end_date) {
-      query += ` AND t.produce_date BETWEEN $${paramIndex++} AND $${paramIndex++}`;
-      params.push(start_date, end_date);
+    // กรณีดูรายละเอียดตาม barcode_id (ไม่ต้องแบ่งหน้า)
+    if (barcode_id && !page) {
+      const detailQuery = `
+        ${selectColumns}
+        ${fromAndJoins}
+        ${where}
+        ORDER BY t.produce_date DESC, t.barcode_id ASC
+      `;
+      const { rows } = await pool.query(detailQuery, params);
+      return {
+        rows,
+        total: rows.length,
+        page: 1,
+        limit: rows.length || 20,
+        totalPages: 1
+      };
     }
 
-    // เงื่อนไขเสริม
-    if (transaction_type_id) { query += ` AND t.transaction_type_id = $${paramIndex++}`; params.push(transaction_type_id); }
-    if (log_wood_type_id) { query += ` AND t.log_wood_type_id = $${paramIndex++}`; params.push(log_wood_type_id); }
-    if (log_wood_eval_size_id) { query += ` AND t.log_wood_eval_size_id = $${paramIndex++}`; params.push(log_wood_eval_size_id); }
-    if (ws_customer_id) { query += ` AND t.ws_customer_id = $${paramIndex++}`; params.push(ws_customer_id); }
-    if (saw_time_id) { query += ` AND t.saw_time_id = $${paramIndex++}`; params.push(saw_time_id); }
-    if (saw_wood_types_code) { query += ` AND swt.code ILIKE $${paramIndex++}`; params.push(`%${saw_wood_types_code}%`); }
-    
-    // สำหรับดึงรายละเอียดตาม Barcode
-    if (barcode_id) { query += ` AND t.barcode_id = $${paramIndex++}`; params.push(barcode_id); }
+    const safePage = Math.max(1, parseInt(page, 10) || 1);
+    const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const offset = (safePage - 1) * safeLimit;
 
-    query += ` ORDER BY t.produce_date DESC, t.barcode_id ASC LIMIT 1000`; // Limit เพื่อประสิทธิภาพ
+    const countQuery = `SELECT COUNT(*)::int AS total ${fromAndJoins} ${where}`;
+    const dataQuery = `
+      ${selectColumns}
+      ${fromAndJoins}
+      ${where}
+      ORDER BY t.produce_date DESC, t.barcode_id ASC, t.id DESC
+      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
+    `;
 
-    const { rows } = await pool.query(query, params);
-    return rows;
+    const [countRes, dataRes] = await Promise.all([
+      pool.query(countQuery, params),
+      pool.query(dataQuery, [...params, safeLimit, offset])
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    return {
+      rows: dataRes.rows,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit))
+    };
   },
 
   // ==========================================
@@ -529,12 +573,17 @@ const TransactionModel = {
     await pool.query(query, params);
   },
 
-  // ─── ดึงข้อมูลรายละเอียดไม้เปียก (Transaction) ───
+  // ─── ดึงข้อมูลรายละเอียดไม้เปียก (Transaction - แบ่งหน้า) ───
   getWetWoods: async (filters) => {
-    const { branch_id, start_date, end_date, store_code_start, store_code_end } = filters;
-
-    let query = `
-      SELECT 
+    return TransactionModel._getPaginatedStoreWoods({
+      filters,
+      fromAndJoins: `
+        FROM transaction_wet_woods tww
+        LEFT JOIN master_wood_sizes ws ON ws.old_id = tww.wood_size_id AND tww.branch_id = ws.branch_id
+        LEFT JOIN master_wet_wood_types wt ON wt.old_id = tww.wet_wood_type_id AND tww.branch_id = wt.branch_id
+        LEFT JOIN master_truck_companies tc ON tc.old_id = tww.ws_customer_id AND tww.branch_id = tc.branch_id
+      `,
+      selectColumns: `
         tww.id,
         tww.produce_date,
         tww.barcode_id,
@@ -543,44 +592,22 @@ const TransactionModel = {
         tww.amount,
         tww.volumn,
         tc.name as companies_name
-      FROM transaction_wet_woods tww
-      LEFT JOIN master_wood_sizes ws ON ws.old_id = tww.wood_size_id AND tww.branch_id = ws.branch_id
-      LEFT JOIN master_wet_wood_types wt ON wt.old_id = tww.wet_wood_type_id AND tww.branch_id = wt.branch_id
-      LEFT JOIN master_truck_companies tc ON tc.old_id = tww.ws_customer_id AND tww.branch_id = tc.branch_id
-      WHERE tww.branch_id = $1
-        AND DATE(tww.produce_date) BETWEEN $2 AND $3
-    `;
-
-    const params = [branch_id, start_date, end_date];
-    let paramIndex = 4;
-
-    // เช็คเงื่อนไขช่วงสโตร์
-    if (store_code_start && store_code_end) {
-      query += ` AND wt.code BETWEEN $${paramIndex++} AND $${paramIndex++}`;
-      params.push(store_code_start, store_code_end);
-    } else if (store_code_start) {
-      query += ` AND wt.code >= $${paramIndex++}`;
-      params.push(store_code_start);
-    } else if (store_code_end) {
-      query += ` AND wt.code <= $${paramIndex++}`;
-      params.push(store_code_end);
-    }
-
-    // เรียงลำดับและจำกัดบรรทัดเพื่อป้องกันโหลดหนักแบบเดียวกับ getSawWoods
-    query += ` ORDER BY tww.produce_date DESC, tww.barcode_id ASC LIMIT 1000`;
-
-    const { rows } = await pool.query(query, params);
-    return rows;
+      `,
+      tableAlias: 'tww',
+      storeCol: 'wt.code'
+    });
   },
 
-  // ==========================================
-  // ─── ดึงข้อมูลรายละเอียดไม้แห้ง (Transaction) ───
-  // ==========================================
+  // ─── ดึงข้อมูลรายละเอียดไม้แห้ง (Transaction - แบ่งหน้า) ───
   getDryWoods: async (filters) => {
-    const { branch_id, start_date, end_date, store_code_start, store_code_end } = filters;
-
-    let query = `
-      SELECT 
+    return TransactionModel._getPaginatedStoreWoods({
+      filters,
+      fromAndJoins: `
+        FROM transaction_dry_woods tdw
+        LEFT JOIN master_wood_sizes ws ON ws.old_id = tdw.wood_size_id AND tdw.branch_id = ws.branch_id
+        LEFT JOIN master_wood_stores st ON st.old_id = tdw.wood_store_id AND tdw.branch_id = st.branch_id
+      `,
+      selectColumns: `
         tdw.id,
         tdw.produce_date,
         tdw.barcode_id,
@@ -588,33 +615,70 @@ const TransactionModel = {
         ws.wood_code,
         tdw.amount,
         tdw.volumn
-      FROM transaction_dry_woods tdw
-      LEFT JOIN master_wood_sizes ws ON ws.old_id = tdw.wood_size_id AND tdw.branch_id = ws.branch_id
-      LEFT JOIN master_wood_stores st ON st.old_id = tdw.wood_store_id AND tdw.branch_id = st.branch_id
-      WHERE tdw.branch_id = $1
-        AND DATE(tdw.produce_date) BETWEEN $2 AND $3
-    `;
+      `,
+      tableAlias: 'tdw',
+      storeCol: 'st.code'
+    });
+  },
 
+  _getPaginatedStoreWoods: async ({ filters, fromAndJoins, selectColumns, tableAlias, storeCol }) => {
+    const { branch_id, start_date, end_date, store_code_start, store_code_end, page, limit } = filters;
+
+    let where = `WHERE ${tableAlias}.branch_id = $1 AND DATE(${tableAlias}.produce_date) BETWEEN $2::date AND $3::date`;
     const params = [branch_id, start_date, end_date];
     let paramIndex = 4;
 
-    // เช็คเงื่อนไขช่วงสโตร์
     if (store_code_start && store_code_end) {
-      query += ` AND st.code BETWEEN $${paramIndex++} AND $${paramIndex++}`;
+      where += ` AND ${storeCol} BETWEEN $${paramIndex++} AND $${paramIndex++}`;
       params.push(store_code_start, store_code_end);
     } else if (store_code_start) {
-      query += ` AND st.code >= $${paramIndex++}`;
+      where += ` AND ${storeCol} >= $${paramIndex++}`;
       params.push(store_code_start);
     } else if (store_code_end) {
-      query += ` AND st.code <= $${paramIndex++}`;
+      where += ` AND ${storeCol} <= $${paramIndex++}`;
       params.push(store_code_end);
     }
 
-    // เรียงลำดับและจำกัดบรรทัดเพื่อป้องกันโหลดหนัก (สามารถปรับ Limit ได้ถ้าต้องการ)
-    query += ` ORDER BY tdw.produce_date DESC, tdw.barcode_id ASC LIMIT 1000`;
+    const safePage = Math.max(1, parseInt(page, 10) || 1);
+    const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const offset = (safePage - 1) * safeLimit;
 
-    const { rows } = await pool.query(query, params);
-    return rows;
+    const summaryQuery = `
+      SELECT
+        COUNT(*)::int AS total,
+        COALESCE(SUM(${tableAlias}.amount), 0) AS total_amount,
+        COALESCE(SUM(${tableAlias}.volumn), 0) AS total_volumn
+      ${fromAndJoins}
+      ${where}
+    `;
+
+    const dataQuery = `
+      SELECT ${selectColumns}
+      ${fromAndJoins}
+      ${where}
+      ORDER BY ${tableAlias}.produce_date DESC, ${tableAlias}.barcode_id ASC, ${tableAlias}.id DESC
+      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
+    `;
+
+    const [summaryRes, dataRes] = await Promise.all([
+      pool.query(summaryQuery, params),
+      pool.query(dataQuery, [...params, safeLimit, offset])
+    ]);
+
+    const summary = summaryRes.rows[0] || {};
+    const total = summary.total || 0;
+
+    return {
+      rows: dataRes.rows,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      grandTotal: {
+        total_amount: Number(summary.total_amount) || 0,
+        total_volumn: Number(summary.total_volumn) || 0
+      }
+    };
   },
 };
 

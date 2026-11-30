@@ -1,37 +1,67 @@
 const pool = require('../config/db');
 const format = require('pg-format'); // 💡 ต้องมีบรรทัดนี้เพื่อให้ N+1 Bulk Update ทำงานได้
 
-const WoodPriceModel = {
-  // ─── 1. ดึงข้อมูลราคาไม้เลื่อยตามสาขาและตัวกรอง ───
-  getWoodPrices: async (filters) => {
-    const { branch_id, mil, thick, width, length, wood_code ,paramExport} = filters;
-    
-    let query = `
-      SELECT id, wood_code, thick, width, length, mil, unit_price 
-      FROM master_wood_sizes 
-      WHERE type_id = 1 AND branch_id = $1 AND is_active = true
-    `;
-    const params = [branch_id];
-    let paramIndex = 2;
+const buildWoodPriceWhere = (filters) => {
+  const { branch_id, mil, thick, width, length, wood_code } = filters;
+  let where = `WHERE type_id = 1 AND branch_id = $1 AND is_active = true AND unit_price <> 0`;
+  const params = [branch_id];
+  let paramIndex = 2;
 
-    // ต่อ String ค้นหาตามเงื่อนไข (Dynamic Query)ss
-    if (mil) { query += `AND mil = $${paramIndex++}`; params.push(mil); }
-    if (thick) { query += ` AND thick = $${paramIndex++}`; params.push(thick); }
-    if (width) { query += ` AND width = $${paramIndex++}`; params.push(width); }
-    if (length) { query += ` AND length = $${paramIndex++}`; params.push(length); }
-    if (wood_code) { query += ` AND wood_code ILIKE $${paramIndex++}`; params.push(`%${wood_code}%`); }
-    
-    if (paramExport){
-      query += ` AND unit_price <> 0`;
-      query += ` ORDER BY thick ASC, width ASC, length ASC`;
-    }else{
-      query += ` AND unit_price <> 0`;
-      query += ` ORDER BY thick ASC, width ASC, length ASC limit 500`; // 💡 เพิ่ม limit เพื่อป้องกันดึงข้อมูลเยอะเกินไป
-    }
-    
+  if (mil) { where += ` AND mil = $${paramIndex++}`; params.push(mil); }
+  if (thick) { where += ` AND thick = $${paramIndex++}`; params.push(thick); }
+  if (width) { where += ` AND width = $${paramIndex++}`; params.push(width); }
+  if (length) { where += ` AND length = $${paramIndex++}`; params.push(length); }
+  if (wood_code) { where += ` AND wood_code ILIKE $${paramIndex++}`; params.push(`%${wood_code}%`); }
+
+  return { where, params, nextIndex: paramIndex };
+};
+
+const WoodPriceModel = {
+  // ─── 1. ดึงข้อมูลราคาไม้เลื่อยตามสาขาและตัวกรอง (ใช้สำหรับ Export) ───
+  getWoodPrices: async (filters) => {
+    const { where, params } = buildWoodPriceWhere(filters);
+    const query = `
+      SELECT id, wood_code, thick, width, length, mil, unit_price
+      FROM master_wood_sizes
+      ${where}
+      ORDER BY thick ASC, width ASC, length ASC
+      ${filters.paramExport ? '' : 'LIMIT 100'}
+    `;
 
     const { rows } = await pool.query(query, params);
     return rows;
+  },
+
+  // ─── 1.1 ดึงข้อมูลราคาไม้เลื่อยแบบแบ่งหน้า (Pagination) ───
+  getWoodPricesPaginated: async (filters) => {
+    const safePage = Math.max(1, parseInt(filters.page, 10) || 1);
+    const safeLimit = Math.min(100, Math.max(1, parseInt(filters.limit, 10) || 20));
+    const offset = (safePage - 1) * safeLimit;
+
+    const { where, params, nextIndex } = buildWoodPriceWhere(filters);
+
+    const countQuery = `SELECT COUNT(*)::int AS total FROM master_wood_sizes ${where}`;
+    const dataQuery = `
+      SELECT id, wood_code, thick, width, length, mil, unit_price
+      FROM master_wood_sizes
+      ${where}
+      ORDER BY thick ASC, width ASC, length ASC
+      LIMIT $${nextIndex} OFFSET $${nextIndex + 1}
+    `;
+
+    const [countRes, dataRes] = await Promise.all([
+      pool.query(countQuery, params),
+      pool.query(dataQuery, [...params, safeLimit, offset])
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    return {
+      rows: dataRes.rows,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit))
+    };
   },
 
   getBranchFileName: async(branch_id) => {

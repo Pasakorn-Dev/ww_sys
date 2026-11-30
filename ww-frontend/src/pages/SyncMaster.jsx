@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react';
 import Swal from 'sweetalert2';
 import apiFetch from '../services/apiFetch';
 import escapeHtml from '../utils/escapeHtml';
-import { getUser } from '../utils/session';
 
 export default function SyncMaster() {
   const [status, setStatus] = useState('idle');
@@ -10,8 +9,6 @@ export default function SyncMaster() {
 
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('');
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
   const [accessLevel, setAccessLevel] = useState(3);
 
   // ─── State สำหรับ Terminal Log ───
@@ -34,11 +31,6 @@ export default function SyncMaster() {
 
   // ─── โหลดข้อมูลเริ่มต้น ───
   useEffect(() => {
-    const user = getUser();
-    if (user) {
-      setCurrentUser(user);
-      setIsAdmin(user.group_id === 1);
-    }
     fetchAllowedBranches();
   }, []);
 
@@ -63,9 +55,7 @@ export default function SyncMaster() {
     }
   };
 
-  const allowedBranches = isAdmin 
-    ? branches 
-    : branches.filter(b => b.id === currentUser?.branch_id);
+  const allowedBranches = branches;
 
   const handleStartSync = async () => {
     const branchName = Number(selectedBranch) === 0 

@@ -14,7 +14,7 @@ const ReportTable = React.memo(({ data, grandTotal, expectedColumns, showFooter 
 
   return (
     <div className="overflow-x-auto pb-4">
-      <table className="w-full text-[11px] md:text-[12px] border-collapse border border-gray-400 dark:border-gray-600 whitespace-nowrap min-w-max text-center font-sans">
+      <table className="w-full text-[11px] md:text-[12px] border-collapse border border-gray-400 dark:border-gray-600 whitespace-nowrap min-w-max text-center">
         <thead>
           <tr className="bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-gray-100 font-bold border-y-2 border-gray-500 dark:border-gray-600">
             <th rowSpan="2" className="border border-gray-400 dark:border-gray-600 p-2 align-middle w-16">ลำดับ</th>
@@ -308,7 +308,7 @@ export default function DryWoodPerformanceReport() {
   const currentRows = reportData.slice(indexOfFirstItem, indexOfLastItem);
 
   return (
-    <div className="p-4 md:p-6 mx-auto min-h-screen bg-gray-50 dark:bg-gray-900 font-sans transition-colors duration-300">
+    <div className="p-4 md:p-6 mx-auto min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
       <div className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 print:hidden transition-colors duration-300">
         <h2 className="text-xl font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
           <i className="fas fa-fire-alt text-orange-600 dark:text-orange-400"></i> รายงานสรุปค่าแรงจัดเรียงไม้แห้ง แยกรายคน

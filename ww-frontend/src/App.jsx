@@ -26,6 +26,7 @@ import DryWoodPerformanceReport from './pages/DryWoodPerformanceReport';
 import WetWoodDataReport from './pages/WetWoodDataReport';
 import DryWoodDataReport from './pages/DryWoodDataReport';
 import AddUser from './pages/AddUser';
+import UserGroups from './pages/UserGroups';
 
 
 
@@ -61,6 +62,7 @@ function App() {
           <Route path="/wet-wood-data" element={<WetWoodDataReport />} />
           <Route path="/dry-wood-data" element={<DryWoodDataReport />} />
           <Route path="/manage/users" element={<AddUser />} />
+          <Route path="/manage/user-groups" element={<UserGroups />} />
         </Route>
       </Routes>
     </BrowserRouter>

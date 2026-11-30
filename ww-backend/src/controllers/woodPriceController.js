@@ -3,7 +3,7 @@ const WoodPriceModel = require('../models/woodPriceModel'); // เรียก�
 
 const woodPriceController = {
   
-  // ─── 1. ดึงรายการสินค้า ───
+  // ─── 1. ดึงรายการสินค้า (รองรับแบ่งหน้า) ───
   getPrices: async (req, res) => {
     try {
       const { branch_id } = req.query;
@@ -11,9 +11,17 @@ const woodPriceController = {
         return res.status(400).json({ success: false, message: 'กรุณาระบุสาขา' });
       }
 
-      // โยนหน้าที่ Query ให้ Model จัดการ
-      const rows = await WoodPriceModel.getWoodPrices(req.query);
-      res.json({ success: true, data: rows });
+      const result = await WoodPriceModel.getWoodPricesPaginated(req.query);
+      res.json({
+        success: true,
+        data: result.rows,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: result.totalPages
+        }
+      });
 
     } catch (error) {
       console.error('Error fetching wood prices:', error);

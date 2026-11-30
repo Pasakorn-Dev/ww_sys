@@ -141,7 +141,7 @@ export default function SyncWetWood() {
   const validBranches = branches.filter(b => b.id !== 0);
 
   return (
-    <div className="p-4 md:p-6 max-w-6xl mx-auto flex flex-col min-h-[80vh] font-sans">
+    <div className="p-4 md:p-6 max-w-6xl mx-auto flex flex-col min-h-[80vh]">
       <div className="bg-white dark:bg-gray-800 w-full rounded-2xl shadow-xl border border-gray-100 dark:border-gray-700 overflow-hidden flex flex-col lg:flex-row flex-1 transition-colors duration-300">
         
         {/* Left Panel */}

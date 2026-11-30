@@ -1,15 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Swal from 'sweetalert2';
 import apiFetch, { API_URL } from '../services/apiFetch';
-import { getUser } from '../utils/session';
 
 export default function WoodPriceManager() {
   // ─── State: ข้อมูลและสิทธิ์ ───
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('');
-  const [accessLevel, setAccessLevel] = useState(3);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
 
   // ─── State: กรองข้อมูล (Filters) ───
   const [filters, setFilters] = useState({
@@ -23,20 +19,20 @@ export default function WoodPriceManager() {
   // ─── State: ตารางสินค้าและการแก้ไข ───
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   
   // เก็บค่าที่ถูกแก้ไข: { [id]: newPrice }
   const [editedPrices, setEditedPrices] = useState({});
   const fileInputRef = useRef(null);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
 
   // ─── โหลดข้อมูลเริ่มต้น ───
   useEffect(() => {
-    let isMounted = true; 
-
-    const user = getUser();
-    if (user) {
-      setCurrentUser(user);
-      setIsAdmin(user.group_id === 1);
-    }
+    let isMounted = true;
 
     const fetchAllowedBranches = async () => {
       try {
@@ -47,11 +43,8 @@ export default function WoodPriceManager() {
 
         if (data?.success) {
           setBranches(data.data);
-          setAccessLevel(data.access_level);
-          
-          if (data.access_level === 1) {
-            setSelectedBranch(0); 
-          } else if (data.data.length > 0) {
+
+          if (data.data.length > 0) {
             setSelectedBranch(data.data[0].id);
           }
         }
@@ -67,33 +60,38 @@ export default function WoodPriceManager() {
     };
   }, []);
 
-  // ดึงข้อมูลสินค้าตาม Filter (เรียกเมื่อ Filter เปลี่ยน หรือ สาขาเปลี่ยน)
-  const fetchProducts = async () => {
-    if (selectedBranch === '' || selectedBranch === 0) return; 
+  // ดึงข้อมูลสินค้าตาม Filter (เรียกเมื่อเปลี่ยนสาขา, เปลี่ยนหน้า หรือกดค้นหา)
+  const fetchProducts = useCallback(async (targetPage = page, targetLimit = limit) => {
+    if (selectedBranch === '' || selectedBranch === 0) return;
 
     setIsLoading(true);
     try {
       const queryParams = new URLSearchParams({
-        branch_id: selectedBranch,
-        type_id: 1, 
-        ...filters
+        branch_id: String(selectedBranch),
+        type_id: '1',
+        page: String(targetPage),
+        limit: String(targetLimit),
+        ...filtersRef.current
       }).toString();
 
       const data = await apiFetch(`/master/wood-prices?${queryParams}`);
       if (data?.success) {
-        setProducts(data.data);
-        setEditedPrices({}); 
-      }else {
+        const rows = data.data || [];
+        setProducts(rows);
+        setTotal(data.pagination?.total ?? rows.length);
+        setTotalPages(data.pagination?.totalPages ?? 1);
+      } else {
         Swal.fire({
           icon: 'warning',
           title: 'ถูกปฏิเสธ',
           text: data?.message || 'ไม่สามารถดึงข้อมูลได้',
           confirmButtonColor: '#3b82f6',
-          // เพิ่ม style รองรับ dark mode
           background: document.documentElement.classList.contains('dark') ? '#1f2937' : '#ffffff',
           color: document.documentElement.classList.contains('dark') ? '#f3f4f6' : '#111827'
         });
-        setProducts([]); 
+        setProducts([]);
+        setTotal(0);
+        setTotalPages(1);
       }
     } catch (error) {
       console.error('Fetch products error:', error);
@@ -101,14 +99,28 @@ export default function WoodPriceManager() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedBranch, page, limit]);
 
-  // ดึงข้อมูลอัตโนมัติเมื่อกด Enter หรือเปลี่ยนสาขา
+  // ดึงข้อมูลอัตโนมัติเมื่อเปลี่ยนสาขา, หน้า หรือจำนวนต่อหน้า
   useEffect(() => {
     if (selectedBranch !== '' && selectedBranch !== 0) {
-      fetchProducts();
+      fetchProducts(page, limit);
     }
-  }, [selectedBranch]);
+  }, [selectedBranch, page, limit, fetchProducts]);
+
+  const handleSearch = () => {
+    if (page !== 1) {
+      setPage(1);
+    } else {
+      fetchProducts(1, limit);
+    }
+  };
+
+  const handleBranchChange = (newBranch) => {
+    setEditedPrices({});
+    setPage(1);
+    setSelectedBranch(newBranch);
+  };
 
   // ─── Handlers ───
   const handleFilterChange = (e) => {
@@ -147,7 +159,8 @@ export default function WoodPriceManager() {
           background: document.documentElement.classList.contains('dark') ? '#1f2937' : '#ffffff',
           color: document.documentElement.classList.contains('dark') ? '#f3f4f6' : '#111827'
         });
-        fetchProducts(); 
+        setEditedPrices({});
+        fetchProducts(page, limit); 
       } else {
         Swal.fire('ข้อผิดพลาด', data?.message || 'ไม่สามารถบันทึกได้', 'error');
       }
@@ -204,7 +217,27 @@ export default function WoodPriceManager() {
     }
   };
 
-  const allowedBranches = isAdmin ? branches : branches.filter(b => b.id === currentUser?.branch_id);
+  const allowedBranches = branches;
+
+  const getPageNumbers = () => {
+    const pages = [];
+    const maxVisible = 5;
+    if (totalPages <= maxVisible + 2) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, page - 1);
+    const end = Math.min(totalPages - 1, page + 1);
+    if (start > 2) pages.push('...');
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push('...');
+    pages.push(totalPages);
+    return pages;
+  };
+
+  const startItem = total === 0 ? 0 : (page - 1) * limit + 1;
+  const endItem = Math.min(total, page * limit);
 
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto flex flex-col gap-6 h-full transition-colors duration-300">
@@ -240,7 +273,7 @@ export default function WoodPriceManager() {
             <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">สาขาที่จัดการ</label>
             <select
               value={selectedBranch}
-              onChange={(e) => setSelectedBranch(e.target.value)}
+              onChange={(e) => handleBranchChange(e.target.value)}
               disabled={allowedBranches.length <= 1}
               title={allowedBranches.length <= 1 ? 'คุณมีสิทธิ์จัดการเฉพาะสาขานี้' : ''}
               className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-200 text-sm rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-blue-500 transition-colors disabled:bg-gray-200 dark:disabled:bg-gray-800 disabled:text-gray-500 dark:disabled:text-gray-400 disabled:border-gray-300 dark:disabled:border-gray-700 disabled:cursor-not-allowed disabled:opacity-75"
@@ -271,7 +304,7 @@ export default function WoodPriceManager() {
             <input type="text" name="length" value={filters.length} onChange={handleFilterChange} 
               className="w-full bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-200 text-sm rounded-lg p-2.5 outline-none focus:ring-1 focus:ring-blue-500 placeholder-gray-400 dark:placeholder-gray-500 transition-colors" placeholder="ยาว..." />
           </div>
-          <button onClick={fetchProducts} disabled={selectedBranch === '' || selectedBranch === 0 || isLoading} 
+          <button onClick={handleSearch} disabled={selectedBranch === '' || selectedBranch === 0 || isLoading} 
             className="w-full px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
             {isLoading ? <i className="fas fa-spinner fa-spin"></i> : <><i className="fas fa-search mr-2"></i> ค้นหา</>}
           </button>
@@ -282,7 +315,7 @@ export default function WoodPriceManager() {
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 flex-1 flex flex-col overflow-hidden transition-colors duration-300">
         <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex flex-wrap justify-between items-center gap-3 bg-gray-50 dark:bg-gray-800/80 transition-colors duration-300">
           <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">
-            รายการสินค้า {products.length > 0 && <span className="text-blue-600 dark:text-blue-400 ml-1">({products.length} รายการ)</span>}
+            รายการสินค้า {total > 0 && <span className="text-blue-600 dark:text-blue-400 ml-1">({total} รายการ)</span>}
           </span>
           <button 
             onClick={handleSavePrices} 
@@ -379,6 +412,91 @@ export default function WoodPriceManager() {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination Bar */}
+        <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-gray-600 dark:text-gray-300">
+          <div className="flex items-center gap-3">
+            <span>
+              แสดง <span className="font-semibold">{startItem}–{endItem}</span> จากทั้งหมด{' '}
+              <span className="font-semibold">{total}</span> รายการ
+            </span>
+            <select
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value));
+                setPage(1);
+              }}
+              className="px-2.5 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+            >
+              <option value={10}>10 / หน้า</option>
+              <option value={20}>20 / หน้า</option>
+              <option value={50}>50 / หน้า</option>
+              <option value={100}>100 / หน้า</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPage(1)}
+              disabled={page <= 1 || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="หน้าแรก"
+            >
+              <i className="fas fa-angle-double-left text-xs"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="ก่อนหน้า"
+            >
+              <i className="fas fa-angle-left text-xs"></i>
+            </button>
+
+            {getPageNumbers().map((p, idx) =>
+              p === '...' ? (
+                <span key={`ellipsis-${idx}`} className="px-2 text-gray-400">
+                  ...
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPage(p)}
+                  disabled={isLoading}
+                  className={`min-w-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                    p === page
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                      : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  {p}
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="ถัดไป"
+            >
+              <i className="fas fa-angle-right text-xs"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages || isLoading}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              title="หน้าสุดท้าย"
+            >
+              <i className="fas fa-angle-double-right text-xs"></i>
+            </button>
+          </div>
         </div>
       </div>
     </div>

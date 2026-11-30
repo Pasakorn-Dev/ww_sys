@@ -262,9 +262,20 @@ const authController = {
 
     getAllUsers: async (req, res) => {
       try {
-          const users = await UserModel.getAllUsersAdmin();
-          res.json({ success: true, data: users });
+          const { page = 1, limit = 20, search = '' } = req.query;
+          const result = await UserModel.getAllUsersAdmin({ page, limit, search });
+          res.json({
+              success: true,
+              data: result.rows,
+              pagination: {
+                  total: result.total,
+                  page: result.page,
+                  limit: result.limit,
+                  totalPages: result.totalPages
+              }
+          });
       } catch (error) {
+          console.error('Get All Users Error:', error);
           res.status(500).json({ success: false, message: 'Server Error' });
       }
     },

@@ -202,19 +202,44 @@ const UserModel = {
         return user;
     },
 
-    getAllUsersAdmin: async () => {
-      // ดึงรายชื่อผู้ใช้ทั้งหมด พร้อม Join หาชื่อกลุ่ม และ ชื่อสาขา
-      const query = `
+    getAllUsersAdmin: async ({ page = 1, limit = 20, search = '' } = {}) => {
+      const safePage = Math.max(1, parseInt(page, 10) || 1);
+      const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+      const offset = (safePage - 1) * safeLimit;
+      const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+      const searchPattern = `%${trimmedSearch}%`;
+
+      const countQuery = `
+          SELECT COUNT(*)::int AS total
+          FROM public.users u
+          WHERE ($1 = '' OR u.username ILIKE $2 OR u.fullname ILIKE $2);
+      `;
+
+      const dataQuery = `
           SELECT u.id, u.username, u.fullname, u.avatar,
                  u.force_logout, u.sync_lock,
                  g.group_name, b.branch_name
           FROM public.users u
           LEFT JOIN public.user_groups g ON u.group_id = g.id
           LEFT JOIN public.branches b ON u.branch_id = b.id
-          ORDER BY u.id DESC;
+          WHERE ($1 = '' OR u.username ILIKE $2 OR u.fullname ILIKE $2)
+          ORDER BY u.id DESC
+          LIMIT $3 OFFSET $4;
       `;
-      const result = await db.query(query);
-      return result.rows;
+
+      const [countRes, dataRes] = await Promise.all([
+          db.query(countQuery, [trimmedSearch, searchPattern]),
+          db.query(dataQuery, [trimmedSearch, searchPattern, safeLimit, offset])
+      ]);
+
+      const total = countRes.rows[0]?.total || 0;
+      return {
+          rows: dataRes.rows,
+          total,
+          page: safePage,
+          limit: safeLimit,
+          totalPages: Math.max(1, Math.ceil(total / safeLimit))
+      };
     },
 
     deleteUserAdmin: async (userId) => {

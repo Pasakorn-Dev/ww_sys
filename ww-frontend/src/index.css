@@ -42,3 +42,7 @@
     font-family: 'Sarabun', system-ui, sans-serif;
   }
 }
+
+.react-datepicker-popper {
+  z-index: 30 !important;
+}

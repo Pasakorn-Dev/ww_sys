@@ -69,6 +69,7 @@ const transactionRoutes = require('./routes/transactionRoutes');
 const masterOptionsRoutes = require('./routes/masterOptionsRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
+const userGroupRoutes = require('./routes/userGroupRoutes');
 
 app.use('/api/master', masterRoutes);
 app.use('/api/branches', branchRoutes);
@@ -78,6 +79,7 @@ app.use('/api/transactions', transactionRoutes);
 app.use('/api/master-options', masterOptionsRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/user-groups', userGroupRoutes);
 
 // ให้บริการไฟล์รูปภาพที่อัปโหลดผ่าน /api/uploads (ทำงานผ่าน proxy ทั้ง dev และ prod)
 app.use('/api/uploads', express.static(path.join(__dirname, '../uploads')));
