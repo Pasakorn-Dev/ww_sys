@@ -1,7 +1,6 @@
 ---
 trigger: glob
-globs:
-  - "ww-backend/**"
+globs: "ww-backend/**"
 description: "มาตรฐานโค้ดสำหรับฝั่ง Backend (Node.js + Express + PostgreSQL)"
 ---
 

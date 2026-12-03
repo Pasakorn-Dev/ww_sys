@@ -1,7 +1,6 @@
 ---
 trigger: glob
-globs:
-  - "ww-frontend/**"
+globs: "ww-frontend/**"
 description: "มาตรฐานโค้ดสำหรับฝั่ง Frontend (React + Vite + Tailwind CSS)"
 ---
 

@@ -101,11 +101,75 @@ const releasePdfSlot = () => {
   else pdfActive--;
 };
 
+// ดึงชื่อผู้ออกรายงานและวัน-เวลาที่ออกรายงาน (เวลาประเทศไทย)
+const getReportMeta = async (req) => {
+  let issuer = req?.user?.username || 'ระบบ';
+  if (req?.user?.id) {
+    try {
+      const { rows } = await pool.query(
+        'SELECT fullname, username FROM public.users WHERE id = $1',
+        [req.user.id]
+      );
+      if (rows[0]) {
+        issuer = rows[0].fullname || rows[0].username || issuer;
+      }
+    } catch (err) {
+      console.warn('⚠️ ไม่สามารถดึงชื่อผู้ออกรายงาน:', err.message);
+    }
+  }
+
+  const printedAt = new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date());
+
+  return { issuer, printedAt };
+};
+
+// Footer สำหรับ PDF แสดงทุกหน้า (ผู้ออกรายงาน + วันเวลา + เลขหน้า)
+const buildPdfFooterTemplate = ({ issuer, printedAt }) => `
+  <div style="width:100%; font-family: Tahoma, 'TH Sarabun New', sans-serif; font-size:9px; color:#555555; padding:3px 10mm 0 10mm; display:flex; justify-content:space-between; align-items:center; border-top:0.5px solid #cccccc; -webkit-print-color-adjust:exact;">
+    <span>ออกรายงานโดย: ${esc(issuer)} &nbsp;|&nbsp; วันที่พิมพ์: ${esc(printedAt)} น.</span>
+    <span>หน้า <span class="pageNumber"></span> / <span class="totalPages"></span></span>
+  </div>
+`;
+
+// เพิ่มข้อมูลผู้ออกรายงานและวันเวลาท้ายชีต Excel + ตั้งค่า Print Footer ทุกหน้า
+const appendExcelReportMeta = (worksheet, { issuer, printedAt }) => {
+  worksheet.addRow([]);
+  const metaRow = worksheet.addRow([`ออกรายงานโดย: ${issuer}   |   วันที่พิมพ์: ${printedAt} น.`]);
+  metaRow.eachCell((cell) => {
+    cell.font = { name: 'TH Sarabun New', size: 14, italic: true, color: { argb: 'FF555555' } };
+  });
+  worksheet.headerFooter.oddFooter = `&Lออกรายงานโดย: ${issuer} | วันที่พิมพ์: ${printedAt} น.&Rหน้า &P / &N`;
+};
+
 // แปลง HTML → PDF Buffer (ปลอดภัย: ปิด JS, บล็อก request ภายนอก, ปิดแท็บเสมอ)
-const renderPdf = async (html, pdfOptions = {}) => {
+const renderPdf = async (html, pdfOptions = {}, reqOrMeta = null) => {
   await acquirePdfSlot();
   let page;
   try {
+    const finalPdfOptions = { ...pdfOptions };
+    if (reqOrMeta) {
+      const meta = reqOrMeta.issuer ? reqOrMeta : await getReportMeta(reqOrMeta);
+      finalPdfOptions.displayHeaderFooter = true;
+      finalPdfOptions.headerTemplate = finalPdfOptions.headerTemplate || '<div></div>';
+      finalPdfOptions.footerTemplate = finalPdfOptions.footerTemplate || buildPdfFooterTemplate(meta);
+      const currentMargin = finalPdfOptions.margin || {};
+      finalPdfOptions.margin = {
+        top: currentMargin.top || '10mm',
+        left: currentMargin.left || '10mm',
+        right: currentMargin.right || '10mm',
+        bottom: (!currentMargin.bottom || currentMargin.bottom === '10mm') ? '15mm' : currentMargin.bottom,
+      };
+    }
+
     const browser = await getBrowser();
     page = await browser.newPage();
 
@@ -123,7 +187,7 @@ const renderPdf = async (html, pdfOptions = {}) => {
     // HTML ไม่มี resource ภายนอก จึงไม่ต้องรอ networkidle0
     await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
 
-    const pdf = await page.pdf({ ...pdfOptions, timeout: 120000 });
+    const pdf = await page.pdf({ ...finalPdfOptions, timeout: 120000 });
     return Buffer.from(pdf); // Puppeteer v22+ คืน Uint8Array → แปลงเป็น Buffer ให้ res.send ใช้ได้
   } finally {
     if (page) await page.close().catch(() => {});
@@ -922,6 +986,7 @@ const reportController = {
       // ส่งกลับเป็นไฟล์ Binary (Blob)
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=report.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
 
@@ -1142,7 +1207,7 @@ const reportController = {
         landscape: true, 
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="report.pdf"');
@@ -1408,6 +1473,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=average_price_report.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
 
@@ -1586,7 +1652,7 @@ const reportController = {
         landscape: true, 
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="average_price_report.pdf"');
@@ -1801,6 +1867,7 @@ const reportController = {
       });
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=production_thick_mil.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -1914,7 +1981,7 @@ const reportController = {
         landscape: true, 
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="report.pdf"');
@@ -2117,6 +2184,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=sawer_performance.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -2268,7 +2336,7 @@ const reportController = {
         landscape: true, 
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="sawer_performance.pdf"');
@@ -2584,6 +2652,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=daily_production.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -2729,7 +2798,7 @@ const reportController = {
         landscape: true, 
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="daily_production.pdf"');
@@ -3284,6 +3353,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=sawer_length.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -3469,7 +3539,7 @@ const reportController = {
         // 💡 ปรับให้ Header ตารางโชว์ทุกหน้าอัตโนมัติด้วย display: table-header-group;
         displayHeaderFooter: false, 
         margin: { top: '15mm', bottom: '15mm', left: '10mm', right: '10mm' }
-      });
+      }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="sawer_length.pdf"');
@@ -3704,6 +3774,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=wet_wood_cover.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -3787,7 +3858,7 @@ const reportController = {
         </body></html>
       `;
 
-      const pdfBuffer = await renderPdf(htmlContent, { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }});
+      const pdfBuffer = await renderPdf(htmlContent, { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="wet_wood_cover.pdf"');
@@ -4012,6 +4083,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=dry_wood_cover.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -4096,7 +4168,7 @@ const reportController = {
       `;
 
       // 💡 ใช้ getBrowser แบบเดียวกับรายงานอื่นเพื่อไม่ให้กิน RAM[cite: 7]
-      const pdfBuffer = await renderPdf(htmlContent, { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }});
+      const pdfBuffer = await renderPdf(htmlContent, { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="dry_wood_cover.pdf"');
@@ -4247,6 +4319,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=wet_wood_perf.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -4351,7 +4424,7 @@ const reportController = {
       `;
 
       // ใช้ Global Browser เพื่อลดการกิน RAM[cite: 12]
-      const pdfBuffer = await renderPdf(htmlContent, { format: 'Legal', landscape: true, printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }});
+      const pdfBuffer = await renderPdf(htmlContent, { format: 'Legal', landscape: true, printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="wet_wood_perf.pdf"');
@@ -4496,6 +4569,7 @@ const reportController = {
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=dry_wood_perf.xlsx');
+      appendExcelReportMeta(worksheet, await getReportMeta(req));
       await workbook.xlsx.write(res);
       res.end();
     } catch (error) {
@@ -4599,7 +4673,7 @@ const reportController = {
       `;
 
       // ใช้ Global Browser เพื่อความรวดเร็วและป้องกันแรมเต็ม[cite: 12]
-      const pdfBuffer = await renderPdf(htmlContent, { format: 'Legal', landscape: true, printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }});
+      const pdfBuffer = await renderPdf(htmlContent, { format: 'Legal', landscape: true, printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } }, req);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="dry_wood_perf.pdf"');

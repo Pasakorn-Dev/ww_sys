@@ -1,8 +1,6 @@
 ---
 trigger: glob
-globs:
-  - "database-init/**"
-  - "**/*.sql"
+globs: "database-init/**, **/*.sql"
 description: "มาตรฐานการเขียน SQL และจัดการฐานข้อมูล PostgreSQL"
 ---
 
