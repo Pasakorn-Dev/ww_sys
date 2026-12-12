@@ -12,6 +12,7 @@ validateEnv(); // ถ้า config ไม่ปลอดภัยใน producti
 const csrfMiddleware = require('./middlewares/csrfMiddleware');
 
 // require('./cronJobs'); // เปิดใช้งานระบบตั้งเวลาอัตโนมัติเบื้องหลัง
+if (process.env.SYNC_ON_START === 'true') runAutoSync();
 
 const app = express();
 

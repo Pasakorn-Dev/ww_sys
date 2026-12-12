@@ -337,30 +337,17 @@ export default function SawerPerformanceByLengthReport() {
     return () => { isMounted = false; };
   }, []);
 
-  const handleFilterChange = (e) => {
-    setFilters({ ...filters, [e.target.name]: e.target.value });
-    if (e.target.name === 'report_format') {
-      setCurrentPage(1);
-    }
-  };
-  const handleDateChange = (date, name) => { if (date) setFilters({ ...filters, [name]: format(date, 'yyyy-MM-dd') }); };
-  const handleBranchChange = (e) => {
-    const selectedIndex = e.target.options.selectedIndex;
-    const branchName = e.target.options[selectedIndex].text;
-    setFilters({ ...filters, branch_id: e.target.value, branch_name: branchName });
-  };
-
-  const handleSearch = async () => {
-    if (!filters.branch_id) return Swal.fire('แจ้งเตือน', 'กรุณาเลือกสาขาก่อนค้นหา', 'warning');
+  const fetchReport = async (targetFilters = filters) => {
+    if (!targetFilters.branch_id) return Swal.fire('แจ้งเตือน', 'กรุณาเลือกสาขาก่อนค้นหา', 'warning');
 
     setIsLoading(true);
     try {
       const q = new URLSearchParams({
-        start_date: filters.start_date,
-        end_date: filters.end_date,
-        branch_id: filters.branch_id,
-        grade_group: filters.grade_group,
-        report_format: filters.report_format // ส่งตัวเลือกว่าจะเอารูปแบบที่ 2 หรือไม่
+        start_date: targetFilters.start_date,
+        end_date: targetFilters.end_date,
+        branch_id: targetFilters.branch_id,
+        grade_group: targetFilters.grade_group,
+        report_format: targetFilters.report_format // ส่งตัวเลือกว่าจะเอารูปแบบที่ 2 หรือไม่
       }).toString();
 
       const res = await apiFetch(`/reports/sawer-performance-length?${q}`);
@@ -381,6 +368,26 @@ export default function SawerPerformanceByLengthReport() {
       setIsLoading(false);
     }
   };
+
+  const handleFilterChange = (e) => {
+    const { name, value } = e.target;
+    const nextFilters = { ...filters, [name]: value };
+    setFilters(nextFilters);
+    if (name === 'report_format') {
+      setCurrentPage(1);
+      if (nextFilters.branch_id) {
+        fetchReport(nextFilters);
+      }
+    }
+  };
+  const handleDateChange = (date, name) => { if (date) setFilters({ ...filters, [name]: format(date, 'yyyy-MM-dd') }); };
+  const handleBranchChange = (e) => {
+    const selectedIndex = e.target.options.selectedIndex;
+    const branchName = e.target.options[selectedIndex].text;
+    setFilters({ ...filters, branch_id: e.target.value, branch_name: branchName });
+  };
+
+  const handleSearch = () => fetchReport(filters);
 
   // ─── ฟังก์ชันโหลด PDF (Blob) ───
   const handleExportPDF = async (isPreview = false) => {
