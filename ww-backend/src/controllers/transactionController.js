@@ -10,6 +10,40 @@ const formatLocalDate = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+const parseLocalDate = (dateStr) => {
+  const [year, month, day] = String(dateStr).slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day);
+};
+
+// แบ่งช่วงวันที่ยาวๆ เป็นช่วงย่อย (ค่าเริ่มต้นช่วงละ 3 วัน) เพื่อให้ MySQL 5.6 ดึงข้อมูลได้เร็วและไม่กิน RAM
+const splitDateRangeIntoChunks = (startDateStr, endDateStr, chunkDays = 3) => {
+  const start = parseLocalDate(startDateStr);
+  const end = parseLocalDate(endDateStr);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+    return [];
+  }
+
+  const chunks = [];
+  const current = new Date(start);
+
+  while (current <= end) {
+    const chunkEnd = new Date(current);
+    chunkEnd.setDate(chunkEnd.getDate() + chunkDays - 1);
+    if (chunkEnd > end) {
+      chunkEnd.setTime(end.getTime());
+    }
+
+    chunks.push({
+      start_date: formatLocalDate(current),
+      end_date: formatLocalDate(chunkEnd),
+    });
+
+    current.setDate(current.getDate() + chunkDays);
+  }
+
+  return chunks;
+};
+
 const getDefaultCronDateRange = (start_date, end_date) => {
   if (start_date && end_date) return { start_date, end_date };
   const today = new Date();
@@ -168,54 +202,56 @@ const transactionController = {
       // 2. เรียก Model ดึงราคา Unit Price ปัจจุบันจาก Postgres มาเตรียมไว้ (เป็น Map)
       const priceMap = await TransactionModel.getUnitPricesByBranch(branch_id);
 
-      // 3. เรียก Model ดึงข้อมูลการนับไม้เลื่อยจาก MySQL เก่า
-      const oldData = await TransactionModel.getOldTransactions(mysqlPool, start_date, end_date);
+      // 3. แบ่งช่วงวันที่เป็นก้อนย่อย (ทีละ 3 วัน) เพื่อลดภาระ MySQL 5.6 กรณีดึงช่วงเวลายาว
+      const dateChunks = splitDateRangeIntoChunks(start_date, end_date, 3);
+      let totalSynced = 0;
 
-      // 🌟 3.1 สกัดเฉพาะ ID ที่ยังมีอยู่จริงในระบบเก่า (ใช้ Set เพื่อตัด ID ที่ซ้ำกันออก)
-      const activeIds = [...new Set(oldData.map(row => row.wood_size_amount_map_id))];
+      for (const chunk of dateChunks) {
+        // 3.1 เรียก Model ดึงข้อมูลการนับไม้เลื่อยจาก MySQL เก่าเฉพาะช่วงวันที่ย่อย
+        const oldData = await TransactionModel.getOldTransactions(mysqlPool, chunk.start_date, chunk.end_date);
 
-      // 🌟 3.2 สั่งเคลียร์ข้อมูลใน PostgreSQL ที่ถูกลบออกไปแล้วใน MySQL 
-      await TransactionModel.cleanupDeletedTransactions(branch_id, start_date, end_date, activeIds);
+        // 🌟 3.2 สกัดเฉพาะ ID ที่ยังมีอยู่จริงในระบบเก่า (ใช้ Set เพื่อตัด ID ที่ซ้ำกันออก)
+        const activeIds = [...new Set(oldData.map(row => row.wood_size_amount_map_id))];
 
-      if (oldData.length === 0) {
-        return res.json({ success: true, message: 'ไม่พบข้อมูลในระบบเก่าสำหรับช่วงเวลานี้', total_synced: 0 });
+        // 🌟 3.3 สั่งเคลียร์ข้อมูลใน PostgreSQL ที่ถูกลบออกไปแล้วใน MySQL เฉพาะช่วงวันที่ย่อย
+        await TransactionModel.cleanupDeletedTransactions(branch_id, chunk.start_date, chunk.end_date, activeIds);
+
+        if (oldData.length === 0) {
+          continue;
+        }
+
+        // 4. เอาข้อมูลสองฝั่งมาจับคู่ (Map) เตรียมพร้อมเข้า Postgres
+        const insertValues = oldData.map(row => {
+          const prodDate = formatLocalDate(row.produce_date);
+          const unitPrice = priceMap.get(row.wood_size_id) || 0; // ถ้ารหัสตรงกัน ดึงราคามาใส่
+
+          return [
+            row.wood_size_amount_map_id,
+            row.barcode_id,
+            prodDate,
+            row.log_wood_type_id || null,
+            row.log_wood_eval_size_id || null,
+            row.ws_customer_id || null,
+            row.transaction_type_id || null,
+            row.saw_time_id || null,
+            row.saw_name || null,
+            row.wood_size_id || null,
+            row.saw_wood_type_id || null,
+            row.amount || 0,
+            row.volumn || 0,
+            unitPrice,
+            branch_id,
+            row.sawer_id || null
+          ];
+        });
+
+        // 5. เรียก Model เอาข้อมูลลงตาราง Transaction ด้วยเทคนิค N+1 Bulk Upsert
+        totalSynced += await TransactionModel.upsertTransactions(insertValues);
       }
 
-      // 4. เอาข้อมูลสองฝั่งมาจับคู่ (Map) เตรียมพร้อมเข้า Postgres
-      const insertValues = oldData.map(row => {
-        // 💡 แก้ไข: ดึง ปี-เดือน-วัน ตามเวลา Local (ไทย) แทนการใช้ toISOString() 
-        let prodDate = row.produce_date;
-        if (prodDate instanceof Date) {
-          const year = prodDate.getFullYear();
-          const month = String(prodDate.getMonth() + 1).padStart(2, '0');
-          const day = String(prodDate.getDate()).padStart(2, '0');
-          prodDate = `${year}-${month}-${day}`;
-        }
-        
-        const unitPrice = priceMap.get(row.wood_size_id) || 0; // ถ้ารหัสตรงกัน ดึงราคามาใส่
-        
-        return [
-          row.wood_size_amount_map_id,
-          row.barcode_id,
-          prodDate,
-          row.log_wood_type_id || null,
-          row.log_wood_eval_size_id || null,
-          row.ws_customer_id || null,
-          row.transaction_type_id || null,
-          row.saw_time_id || null,
-          row.saw_name || null,
-          row.wood_size_id || null,
-          row.saw_wood_type_id || null,
-          row.amount || 0,
-          row.volumn || 0,
-          unitPrice,
-          branch_id,
-          row.sawer_id || null
-        ];
-      });
-
-      // 5. เรียก Model เอาข้อมูลลงตาราง Transaction ด้วยเทคนิค N+1 Bulk Upsert
-      const totalSynced = await TransactionModel.upsertTransactions(insertValues);
+      if (totalSynced === 0) {
+        return res.json({ success: true, message: 'ไม่พบข้อมูลในระบบเก่าสำหรับช่วงเวลานี้', total_synced: 0 });
+      }
 
       res.json({ success: true, message: 'ซิงค์ข้อมูลสำเร็จ', total_synced: totalSynced });
 

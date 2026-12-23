@@ -37,14 +37,14 @@ const TransactionModel = {
           GROUP BY scale_date_time, log_wood_type_id, log_wood_eval_size_id, ws_customer_id, transaction_type_id, saw_time_id, saw_name
         ) lwqc
         INNER JOIN (
-          SELECT rws.id, rws.barcode_id, rws.saw_table_id, date(rws.produce_date) as produce_date, isws.code, rws.saw_time_id ,i.sawer_id
+          SELECT rws.id, rws.barcode_id, rws.saw_table_id, rws.produce_date as produce_date, isws.code, rws.saw_time_id ,i.sawer_id
           FROM raw_wood_source rws 
           LEFT JOIN interface_saw_worker_set isws ON isws.id = rws.interfaced_worker_set_id
         LEFT join interface_saw_worker_set_interface_saw_worker ri on ri.interface_saw_worker_set_workers_id=isws.id
         LEFT join interface_saw_worker i on i.id = ri.interface_saw_worker_id
           WHERE rws.produce_date >= ? AND rws.produce_date <= ? AND i.position_id = 1
         ) rws ON 1=1 
-          AND date(rws.produce_date) = date(lwqc.scale_date_time) 
+          AND rws.produce_date = lwqc.scale_date_time
           AND rws.code = lwqc.saw_name 
           AND lwqc.saw_time_id = rws.saw_time_id
       ) a

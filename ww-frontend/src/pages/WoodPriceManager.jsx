@@ -6,6 +6,12 @@ export default function WoodPriceManager() {
   // ─── State: ข้อมูลและสิทธิ์ ───
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('');
+  const [permissions, setPermissions] = useState({
+    can_add: false,
+    can_edit: false,
+    can_delete: false,
+  });
+  const canModify = permissions.can_add || permissions.can_edit;
 
   // ─── State: กรองข้อมูล (Filters) ───
   const [filters, setFilters] = useState({
@@ -34,26 +40,40 @@ export default function WoodPriceManager() {
   useEffect(() => {
     let isMounted = true;
 
-    const fetchAllowedBranches = async () => {
+    const fetchInitData = async () => {
       try {
         const currentPath = window.location.pathname;
-        const data = await apiFetch(`/branches/allowed?menu=${currentPath}`);
-        
+        const [menuData, branchData] = await Promise.all([
+          apiFetch('/menus'),
+          apiFetch(`/branches/allowed?menu=${currentPath}`),
+        ]);
+
         if (!isMounted) return;
 
-        if (data?.success) {
-          setBranches(data.data);
+        if (menuData?.success && Array.isArray(menuData.data)) {
+          const currentMenu = menuData.data.find((m) => m.link === currentPath);
+          if (currentMenu) {
+            setPermissions({
+              can_add: Boolean(currentMenu.can_add),
+              can_edit: Boolean(currentMenu.can_edit),
+              can_delete: Boolean(currentMenu.can_delete),
+            });
+          }
+        }
 
-          if (data.data.length > 0) {
-            setSelectedBranch(data.data[0].id);
+        if (branchData?.success) {
+          setBranches(branchData.data);
+
+          if (branchData.data.length > 0) {
+            setSelectedBranch(branchData.data[0].id);
           }
         }
       } catch (error) {
-        console.error('Fetch branches error:', error);
+        console.error('Fetch init data error:', error);
       }
     };
 
-    fetchAllowedBranches();
+    fetchInitData();
 
     return () => {
       isMounted = false; 
@@ -128,6 +148,7 @@ export default function WoodPriceManager() {
   };
 
   const handlePriceChange = (id, value) => {
+    if (!canModify) return;
     setEditedPrices(prev => ({
       ...prev,
       [id]: value
@@ -135,6 +156,7 @@ export default function WoodPriceManager() {
   };
 
   const handleSavePrices = async () => {
+    if (!canModify) return;
     const editCount = Object.keys(editedPrices).length;
     if (editCount === 0) return;
 
@@ -174,6 +196,10 @@ export default function WoodPriceManager() {
   };
 
   const handleImportExcel = async (e) => {
+    if (!canModify) {
+      e.target.value = null;
+      return;
+    }
     const file = e.target.files[0];
     if (!file) return;
 
@@ -259,11 +285,15 @@ export default function WoodPriceManager() {
               className="px-4 py-2 bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-900/50 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
               <i className="fas fa-file-excel mr-2"></i> โหลด Template
             </button>
-            <input type="file" ref={fileInputRef} onChange={handleImportExcel} accept=".xlsx, .xls" className="hidden" />
-            <button onClick={() => fileInputRef.current?.click()} disabled={selectedBranch === 0 || selectedBranch === ''} 
-              className="px-4 py-2 bg-green-600 text-white hover:bg-green-700 dark:hover:bg-green-500 rounded-lg text-sm font-medium shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-              <i className="fas fa-upload mr-2"></i> นำเข้า Excel
-            </button>
+            {canModify && (
+              <>
+                <input type="file" ref={fileInputRef} onChange={handleImportExcel} accept=".xlsx, .xls" className="hidden" />
+                <button onClick={() => fileInputRef.current?.click()} disabled={selectedBranch === 0 || selectedBranch === ''} 
+                  className="px-4 py-2 bg-green-600 text-white hover:bg-green-700 dark:hover:bg-green-500 rounded-lg text-sm font-medium shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                  <i className="fas fa-upload mr-2"></i> นำเข้า Excel
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -317,14 +347,16 @@ export default function WoodPriceManager() {
           <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">
             รายการสินค้า {total > 0 && <span className="text-blue-600 dark:text-blue-400 ml-1">({total} รายการ)</span>}
           </span>
-          <button 
-            onClick={handleSavePrices} 
-            disabled={Object.keys(editedPrices).length === 0}
-            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm flex items-center gap-2"
-          >
-            <i className="fas fa-save"></i> บันทึกราคาที่แก้ไข 
-            {Object.keys(editedPrices).length > 0 && <span className="bg-white text-blue-600 text-xs font-bold px-2 py-0.5 rounded-full ml-1">{Object.keys(editedPrices).length}</span>}
-          </button>
+          {canModify && (
+            <button 
+              onClick={handleSavePrices} 
+              disabled={Object.keys(editedPrices).length === 0}
+              className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm flex items-center gap-2"
+            >
+              <i className="fas fa-save"></i> บันทึกราคาที่แก้ไข 
+              {Object.keys(editedPrices).length > 0 && <span className="bg-white text-blue-600 text-xs font-bold px-2 py-0.5 rounded-full ml-1">{Object.keys(editedPrices).length}</span>}
+            </button>
+          )}
         </div>
         
         <div className="overflow-auto flex-1 custom-scrollbar">
@@ -334,21 +366,21 @@ export default function WoodPriceManager() {
                 <th className="p-3 font-semibold w-32 border-b dark:border-gray-700">บาร์โค้ด</th>
                 <th className="p-3 font-semibold border-b dark:border-gray-700">ขนาด (หนา x กว้าง x ยาว)</th>
                 <th className="p-3 font-semibold text-center w-24 border-b dark:border-gray-700">มิล</th>
-                <th className="p-3 font-semibold text-right w-32 border-b dark:border-gray-700">ราคาเดิม (฿)</th>
-                <th className="p-3 font-semibold w-40 border-b dark:border-gray-700">ราคาใหม่ (฿)</th>
+                <th className="p-3 font-semibold text-right w-32 border-b dark:border-gray-700">{canModify ? 'ราคาเดิม (฿)' : 'ราคา (฿)'}</th>
+                {canModify && <th className="p-3 font-semibold w-40 border-b dark:border-gray-700">ราคาใหม่ (฿)</th>}
               </tr>
             </thead>
             <tbody className="text-sm divide-y divide-gray-200 dark:divide-gray-700">
               {isLoading ? (
                 <tr>
-                  <td colSpan="5" className="p-12 text-center text-gray-500 dark:text-gray-400">
+                  <td colSpan={canModify ? 5 : 4} className="p-12 text-center text-gray-500 dark:text-gray-400">
                     <i className="fas fa-spinner fa-spin text-2xl mb-3 block text-blue-600 dark:text-blue-400"></i> 
                     กำลังโหลดข้อมูล...
                   </td>
                 </tr>
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="p-12 text-center text-gray-500 dark:text-gray-400 font-medium">
+                  <td colSpan={canModify ? 5 : 4} className="p-12 text-center text-gray-500 dark:text-gray-400 font-medium">
                     กรุณาเลือกสาขา และกดค้นหาเพื่อแสดงข้อมูล
                   </td>
                 </tr>
@@ -385,27 +417,29 @@ export default function WoodPriceManager() {
                       </td>
 
                       {/* ราคาใหม่ */}
-                      <td className="p-3">
-                        <div className="relative">
-                          <span className={`absolute inset-y-0 left-0 flex items-center pl-3 text-sm font-bold ${
-                            isEdited ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'
-                          }`}>
-                            ฿
-                          </span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={editedPrices[item.id] !== undefined ? editedPrices[item.id] : ''}
-                            placeholder={Number(item.unit_price).toFixed(2)}
-                            onChange={(e) => handlePriceChange(item.id, e.target.value)}
-                            className={`w-full pl-8 pr-3 py-1.5 text-sm font-semibold rounded-md outline-none border transition-all duration-200 ${
-                              isEdited 
-                                ? 'bg-white dark:bg-gray-900 border-blue-500 text-blue-900 dark:text-blue-300 focus:ring-2 focus:ring-blue-500/20 shadow-sm' 
-                                : 'bg-gray-50/80 dark:bg-gray-900 border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 hover:border-gray-400 dark:hover:border-gray-500'
-                            }`}
-                          />
-                        </div>
-                      </td>
+                      {canModify && (
+                        <td className="p-3">
+                          <div className="relative">
+                            <span className={`absolute inset-y-0 left-0 flex items-center pl-3 text-sm font-bold ${
+                              isEdited ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'
+                            }`}>
+                              ฿
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editedPrices[item.id] !== undefined ? editedPrices[item.id] : ''}
+                              placeholder={Number(item.unit_price).toFixed(2)}
+                              onChange={(e) => handlePriceChange(item.id, e.target.value)}
+                              className={`w-full pl-8 pr-3 py-1.5 text-sm font-semibold rounded-md outline-none border transition-all duration-200 ${
+                                isEdited 
+                                  ? 'bg-white dark:bg-gray-900 border-blue-500 text-blue-900 dark:text-blue-300 focus:ring-2 focus:ring-blue-500/20 shadow-sm' 
+                                  : 'bg-gray-50/80 dark:bg-gray-900 border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 hover:border-gray-400 dark:hover:border-gray-500'
+                              }`}
+                            />
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

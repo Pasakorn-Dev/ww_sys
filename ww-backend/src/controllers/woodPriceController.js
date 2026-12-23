@@ -130,8 +130,24 @@ const woodPriceController = {
       const workbook = new ExcelJS.Workbook();
       // สั่งให้อ่านข้อมูลไฟล์ Excel จากหน่วยความจำ (Buffer) เข้าไปใน Workbook
       await workbook.xlsx.load(file.buffer); 
-      // เลือกดึงข้อมูลจาก Sheet แรก (index 1) มาทำงาน
-      const worksheet = workbook.getWorksheet(1);
+      // เลือกดึงข้อมูลจาก Sheet 'PriceUpdate' หรือ Sheet แรกตามลำดับแท็บ (ใช้ worksheets[0] แทน getWorksheet(1) เพราะ id อาจไม่ใช่ 1)
+      const worksheet = workbook.getWorksheet('PriceUpdate') || workbook.worksheets[0];
+      if (!worksheet) {
+        return res.status(400).json({ success: false, message: 'ไม่พบ Sheet ข้อมูลในไฟล์ Excel' });
+      }
+
+      // แปลงค่า Cell จาก ExcelJS ให้รองรับทั้งค่าปกติ, สูตร (Formula), RichText และ Hyperlink
+      const extractCellValue = (rawValue) => {
+        if (rawValue === null || rawValue === undefined) return '';
+        if (typeof rawValue === 'object') {
+          if ('result' in rawValue) return rawValue.result ?? '';
+          if (Array.isArray(rawValue.richText)) {
+            return rawValue.richText.map((t) => t.text || '').join('');
+          }
+          if ('text' in rawValue) return rawValue.text ?? '';
+        }
+        return rawValue;
+      };
 
       // สร้าง Array ว่างเตรียมเก็บข้อมูลที่จะใช้อัปเดต
       const updates = [];
@@ -141,12 +157,16 @@ const woodPriceController = {
         // ข้ามบรรทัดที่ 1 (หัวตาราง) ให้เริ่มอ่านเฉพาะบรรทัดที่ 2 เป็นต้นไป
         if (rowNumber > 1) {
           // ดึง "รหัสสินค้า" จากคอลัมน์ A (1) พร้อมตัดช่องว่างหน้า-หลัง (.trim)
-          const woodCode = row.getCell(1).value?.toString().trim();
-          // ดึง "ราคาขาย" จากคอลัมน์ C (3) แล้วแปลงเป็นตัวเลขทศนิยม (Float)
-          const unitPrice = parseFloat(row.getCell(3).value);
+          const rawCode = extractCellValue(row.getCell(1).value);
+          const woodCode = rawCode !== '' ? String(rawCode).trim() : '';
 
-          // เช็คว่า มีรหัสสินค้า และ ราคาต้องเป็นตัวเลขจริงๆ (!isNaN)
-          if (woodCode && !isNaN(unitPrice)) {
+          // ดึง "ราคาขาย" จากคอลัมน์ C (3) ลบเครื่องหมายคอมมา (ถ้ามี) แล้วแปลงเป็นตัวเลข
+          const rawPrice = extractCellValue(row.getCell(3).value);
+          const normalizedPrice = typeof rawPrice === 'string' ? rawPrice.replace(/,/g, '').trim() : rawPrice;
+          const unitPrice = normalizedPrice === '' ? NaN : Number(normalizedPrice);
+
+          // เช็คว่า มีรหัสสินค้า และ ราคาต้องเป็นตัวเลขที่ถูกต้องและไม่ติดลบ
+          if (woodCode && Number.isFinite(unitPrice) && unitPrice >= 0) {
             // *** หัวใจสำคัญ *** เอาข้อมูลมาเรียงกันเป็น Array ชุดละ 3 ตัว: [ราคา, สาขา, รหัสสินค้า]
             // สังเกตว่าเรายัด branchId ที่ได้จากหน้าเว็บ ประกบติดไปกับสินค้าทุกบรรทัดเลย!
             updates.push([unitPrice, branchId, woodCode]);

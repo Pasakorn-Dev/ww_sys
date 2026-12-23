@@ -20,11 +20,29 @@ const buildStoreCodeFilter = ({ store_code_start, store_code_end, store_code }, 
   return '';
 };
 
+const buildProductionCoverExtraFilters = (filters, params) => {
+  const filterColumns = [
+    'transaction_type_id',
+    'log_wood_type_id',
+    'log_wood_eval_size_id',
+    'ws_customer_id',
+    'saw_time_id'
+  ];
+  return filterColumns.reduce((sql, col) => {
+    if (filters[col]) {
+      params.push(filters[col]);
+      return `${sql}\n        AND t.${col} = $${params.length}`;
+    }
+    return sql;
+  }, '');
+};
+
 const ReportModel = {
   getProductionCoverReport: async (filters) => {
     const { branch_id, start_date, end_date } = filters;
     const params = [branch_id, start_date, end_date];
     const storeCodeCondition = buildStoreCodeFilter(filters, params);
+    const extraFilterCondition = buildProductionCoverExtraFilters(filters, params);
 
     // Query จัดกลุ่มและรวมผลยอด amount และ volumn
     const query = `
@@ -43,6 +61,7 @@ const ReportModel = {
       WHERE t.branch_id = $1
         AND t.produce_date BETWEEN $2 AND $3
         ${storeCodeCondition}
+        ${extraFilterCondition}
       GROUP BY 
         b.branch_name, 
         -- swt.code, 
@@ -64,14 +83,15 @@ const ReportModel = {
     const { branch_id, start_date, end_date } = filters;
     const params = [branch_id, start_date, end_date];
     const storeCodeCondition = buildStoreCodeFilter(filters, params);
+    const extraFilterCondition = buildProductionCoverExtraFilters(filters, params);
 
     const query = `
       SELECT 
         b.branch_name,
-        -- swt.code AS store_code,
         ws.is_special,
         ws.grade,
         t.saw_name,
+        emp.name as sawer_name,
         ws.wood_code,
         SUM(t.amount) AS total_amount,
         SUM(t.volumn) AS total_volumn
@@ -79,15 +99,17 @@ const ReportModel = {
       INNER JOIN branches b ON t.branch_id = b.id
       INNER JOIN master_wood_sizes ws ON t.wood_size_id = ws.old_id AND t.branch_id = ws.branch_id
       LEFT JOIN master_saw_wood_types swt ON t.saw_wood_type_id = swt.old_id AND t.branch_id = swt.branch_id
+      LEFT JOIN master_employees emp on t.sawer_id = emp.old_id and t.branch_id = emp.branch_id
       WHERE t.branch_id = $1
         AND t.produce_date BETWEEN $2 AND $3
         ${storeCodeCondition}
+        ${extraFilterCondition}
       GROUP BY 
         b.branch_name, 
-        -- swt.code, 
         ws.is_special, 
         ws.grade, 
-        t.saw_name, 
+        t.saw_name,
+        emp.name,
         ws.wood_code
       ORDER BY 
         t.saw_name ASC,
@@ -146,7 +168,8 @@ const ReportModel = {
         FROM transaction_saw_woods t
         INNER JOIN master_wood_sizes ws ON t.wood_size_id = ws.old_id AND t.branch_id = ws.branch_id
         LEFT JOIN master_saw_wood_types swt ON t.saw_wood_type_id = swt.old_id AND t.branch_id = swt.branch_id
-        WHERE t.branch_id = $1
+        WHERE t.net_price <> 0
+          and t.branch_id = $1
           AND t.produce_date BETWEEN $2 AND $3
           ${store_code ? `AND swt.code = $4` : ``}
         GROUP BY t.saw_name

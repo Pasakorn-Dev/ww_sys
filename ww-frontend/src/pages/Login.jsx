@@ -104,7 +104,7 @@ export default function Login() {
             ระบบรายงานการผลิต <br/>และวิเคราะห์ข้อมูล
           </h1>
           <p className="text-lg text-green-200 mb-8 font-light">
-            Wood Work Report System 
+            WW Console
             ยกระดับการตัดสินใจทางธุรกิจด้วยข้อมูลที่แม่นยำและรายงานแบบเรียลไทม์
           </p>
           <div className="flex items-center text-sm text-green-300/80 font-medium">
@@ -123,7 +123,7 @@ export default function Login() {
             <div className="w-12 h-12 bg-green-100 dark:bg-green-900/50 rounded-lg flex items-center justify-center mx-auto mb-4 text-green-700 dark:text-green-400">
               <i className="fas fa-chart-line text-xl"></i>
             </div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">WW_Report</h2>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">WW Console</h2>
           </div>
 
           <div className="mb-8">

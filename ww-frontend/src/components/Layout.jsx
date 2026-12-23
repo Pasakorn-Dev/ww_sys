@@ -282,7 +282,7 @@ export default function Layout() {
       >
         {/* Header / Logo ของ Sidebar */}
         <div className={`p-4 h-16 text-xl font-bold border-b border-gray-700 dark:border-gray-800 bg-gray-900 dark:bg-black text-blue-400 flex items-center transition-all ${isCollapsed ? 'justify-center' : 'justify-between'}`}>
-          {!isCollapsed && <span className="truncate">WW_Report</span>}
+          {!isCollapsed && <span className="truncate">WW Console</span>}
           
           {/* ปุ่มเปิด-ปิด Sidebar (เฉพาะหน้าจอคอม) */}
           <button

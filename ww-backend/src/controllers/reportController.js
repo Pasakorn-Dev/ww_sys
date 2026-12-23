@@ -142,6 +142,16 @@ const buildPdfFooterTemplate = ({ issuer, printedAt }) => `
 
 // เพิ่มข้อมูลผู้ออกรายงานและวันเวลาท้ายชีต Excel + ตั้งค่า Print Footer ทุกหน้า
 const appendExcelReportMeta = (worksheet, { issuer, printedAt }) => {
+  worksheet.eachRow((row) => {
+    row.eachCell({ includeEmpty: false }, (cell) => {
+      cell.font = {
+        ...(cell.font || {}),
+        name: 'TH Sarabun New',
+        size: cell.font?.size || 14,
+      };
+    });
+  });
+
   worksheet.addRow([]);
   const metaRow = worksheet.addRow([`ออกรายงานโดย: ${issuer}   |   วันที่พิมพ์: ${printedAt} น.`]);
   metaRow.eachCell((cell) => {
@@ -711,7 +721,10 @@ const formatStoreCodeHeader = ({ store_code_start, store_code_end, store_code })
 const reportController = {
   getProductionCover: async (req, res) => {
     try {
-      const { branch_id, start_date, end_date, store_code, store_code_start, store_code_end } = req.query;
+      const {
+        branch_id, start_date, end_date, store_code, store_code_start, store_code_end,
+        transaction_type_id, log_wood_type_id, log_wood_eval_size_id, ws_customer_id, saw_time_id
+      } = req.query;
 
       if (!branch_id || !start_date || !end_date) {
         return res.status(400).json({ success: false, message: 'ระบุพารามิเตอร์ไม่ครบถ้วน' });
@@ -723,7 +736,12 @@ const reportController = {
         end_date,
         store_code,
         store_code_start,
-        store_code_end
+        store_code_end,
+        transaction_type_id,
+        log_wood_type_id,
+        log_wood_eval_size_id,
+        ws_customer_id,
+        saw_time_id
       });
 
       // จัดกลุ่มข้อมูลตาม ประเภท (ปกติ/พิเศษ) และ เกรดไม้
@@ -770,7 +788,10 @@ const reportController = {
   // 💡 เพิ่มฟังก์ชันรูปแบบที่ 2 (จัดกลุ่มตามชุดเลื่อย)
   getProductionCoverFormat2: async (req, res) => {
     try {
-      const { branch_id, start_date, end_date, store_code, store_code_start, store_code_end } = req.query;
+      const {
+        branch_id, start_date, end_date, store_code, store_code_start, store_code_end,
+        transaction_type_id, log_wood_type_id, log_wood_eval_size_id, ws_customer_id, saw_time_id
+      } = req.query;
 
       if (!branch_id || !start_date || !end_date) {
         return res.status(400).json({ success: false, message: 'ระบุพารามิเตอร์ไม่ครบถ้วน' });
@@ -783,7 +804,12 @@ const reportController = {
         end_date,
         store_code,
         store_code_start,
-        store_code_end
+        store_code_end,
+        transaction_type_id,
+        log_wood_type_id,
+        log_wood_eval_size_id,
+        ws_customer_id,
+        saw_time_id
       });
 
       const groupedData = {};
@@ -794,9 +820,10 @@ const reportController = {
         
         const typeName = row.is_special ? 'พิเศษ' : 'ปกติ';
         const sawName = row.saw_name || 'ไม่ระบุชุดเลื่อย';
+        const sawerName = row.sawer_name || 'ไม่ระบุชื่อคนเลื่อย';
         
         // จัดกลุ่มโดยเอา "ชุดเลื่อย" ขึ้นต้น ตามด้วยชนิดไม้
-        const groupKey = `ชุดเลื่อย: ${sawName} (ไม้ ${row.grade || 'ไม่ระบุเกรด'} ${typeName})`;
+        const groupKey = `ชุดเลื่อย: ${sawName} (ไม้ ${row.grade || 'ไม่ระบุเกรด'} ${typeName}) โดย ${sawerName}`;
 
         if (!groupedData[groupKey]) {
           groupedData[groupKey] = {

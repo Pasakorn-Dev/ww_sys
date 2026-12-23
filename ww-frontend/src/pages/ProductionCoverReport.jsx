@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import Swal from 'sweetalert2';
 import apiFetch from '../services/apiFetch';
 import useMasterOptions from '../hooks/useMasterOptions';
-import * as XLSX from 'xlsx';
+import { getUser } from '../utils/session';
+import XLSX from 'xlsx-js-style';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -10,6 +11,7 @@ import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { th } from 'date-fns/locale'; 
 import { format, parseISO } from 'date-fns';
+import Select from 'react-select';
 
 export default function ProductionCoverReport() {
   const [filters, setFilters] = useState({
@@ -18,13 +20,21 @@ export default function ProductionCoverReport() {
     end_date: new Date().toISOString().split('T')[0],
     store_code_start: '',
     store_code_end: '',
+    transaction_type_id: '',
+    log_wood_type_id: '',
+    log_wood_eval_size_id: '',
+    ws_customer_id: '',
+    saw_time_id: '',
     report_format: '1' // 💡 เพิ่มบรรทัดนี้: ค่าเริ่มต้นเป็นรูปแบบที่ 1
   });
 
   const [branches, setBranches] = useState([]);
   const [reportData, setReportData] = useState(null);
+  const [reportMeta, setReportMeta] = useState({ issuer: 'ระบบ', printedAt: '' });
   const [isLoading, setIsLoading] = useState(false);
-  const { options } = useMasterOptions(filters.branch_id);
+  const [truckSearchText, setTruckSearchText] = useState('');
+  const { options, isLoadingOptions } = useMasterOptions(filters.branch_id);
+  const isDark = document.documentElement.classList.contains('dark');
   const printRef = useRef();
 
   // สถานะสำหรับการจัดการหน้า
@@ -52,6 +62,22 @@ export default function ProductionCoverReport() {
     fetchBranches();
   }, []);
 
+  const getReportMeta = () => {
+    const user = getUser();
+    const issuer = user?.fullname || user?.username || 'ระบบ';
+    const printedAt = new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date());
+    return { issuer, printedAt };
+  };
+
   const handleFilterChange = (e) => setFilters({ ...filters, [e.target.name]: e.target.value });
 
   const handleDateChange = (date, name) => {
@@ -78,7 +104,12 @@ export default function ProductionCoverReport() {
         start_date: filters.start_date,
         end_date: filters.end_date,
         store_code_start: filters.store_code_start,
-        store_code_end: filters.store_code_end
+        store_code_end: filters.store_code_end,
+        transaction_type_id: filters.transaction_type_id,
+        log_wood_type_id: filters.log_wood_type_id,
+        log_wood_eval_size_id: filters.log_wood_eval_size_id,
+        ws_customer_id: filters.ws_customer_id,
+        saw_time_id: filters.saw_time_id
       }).toString();
 
       const res = await apiFetch(`${endpoint}?${queryParams}`);
@@ -88,6 +119,7 @@ export default function ProductionCoverReport() {
           setReportData(null);
         } else {
           setReportData(res.data);
+          setReportMeta(getReportMeta());
           setCurrentPage(1);
         }
       }
@@ -137,7 +169,40 @@ export default function ProductionCoverReport() {
 
     wsData.push(['รวมทั้งหมด', grandTotalAmount, grandTotalVolumn]);
 
+    const { issuer, printedAt } = getReportMeta();
+    wsData.push([]);
+    wsData.push([`ออกรายงานโดย: ${issuer}   |   วันที่พิมพ์: ${printedAt} น.`]);
+
     const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+    // กำหนด Font TH Sarabun New และจัดรูปแบบเซลล์
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let R = range.s.r; R <= range.e.r; ++R) {
+      for (let C = range.s.c; C <= range.e.c; ++C) {
+        const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
+        const cell = ws[cellRef];
+        if (!cell) continue;
+
+        const firstCol = String(wsData[R]?.[0] ?? '');
+        const isTitle = R <= 1;
+        const isTableHeader = R === 5;
+        const isFooterMeta = R === range.e.r;
+        const isGroupOrTotal = R > 5 && !isFooterMeta && (wsData[R]?.length === 1 || firstCol.startsWith('รวม'));
+
+        cell.s = {
+          font: {
+            name: 'TH Sarabun New',
+            sz: isTitle ? 16 : 14,
+            bold: isTitle || isTableHeader || isGroupOrTotal,
+            italic: isFooterMeta,
+            ...(isFooterMeta ? { color: { rgb: '555555' } } : {})
+          },
+          ...(isTableHeader ? { alignment: { horizontal: 'center' } } : {})
+        };
+      }
+    }
+    ws['!cols'] = [{ wch: 30 }, { wch: 15 }, { wch: 18 }];
+
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Report");
     XLSX.writeFile(wb, `ใบปะหน้าไม้ผลิต_${filters.start_date}.xlsx`);
@@ -248,6 +313,25 @@ export default function ProductionCoverReport() {
       pdf.text('....................................................................', 155, finalY, { align: 'center' });
       pdf.text('ผู้จัดการโรงงาน', 155, finalY + 7, { align: 'center' });
 
+      // เพิ่มข้อความท้ายกระดาษทุกหน้า (ผู้ออกรายงาน + วันที่พิมพ์ + เลขหน้า)
+      const { issuer, printedAt } = getReportMeta();
+      const pageCount = pdf.internal.getNumberOfPages();
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+
+      for (let i = 1; i <= pageCount; i++) {
+        pdf.setPage(i);
+        pdf.setDrawColor(204, 204, 204);
+        pdf.setLineWidth(0.2);
+        pdf.line(14, pageHeight - 13, pageWidth - 14, pageHeight - 13);
+        pdf.setFont('THSarabun', 'normal');
+        pdf.setFontSize(11);
+        pdf.setTextColor(85, 85, 85);
+        pdf.text(`ออกรายงานโดย: ${issuer}  |  วันที่พิมพ์: ${printedAt} น.`, 14, pageHeight - 8);
+        pdf.text(`หน้า ${i} / ${pageCount}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
+      }
+      pdf.setTextColor(0, 0, 0);
+
       Swal.close();
       return pdf;
       
@@ -306,6 +390,18 @@ export default function ProductionCoverReport() {
       key: 'grand-total'
     });
   }
+
+  // ตัวเลือกเจ้าหนี้ (รถไม้) สำหรับ react-select
+  const allTruckOptions = options?.truckCompanies ? options.truckCompanies.map(item => ({
+    value: item.id,
+    label: `${item.code} - ${item.name}`
+  })) : [];
+
+  const displayTruckOptions = allTruckOptions
+    .filter(opt => opt.label.toLowerCase().includes(truckSearchText.toLowerCase()))
+    .slice(0, 50);
+
+  const selectedTruck = allTruckOptions.find(opt => String(opt.value) === String(filters.ws_customer_id)) || null;
 
   // คำนวณหาหน้าปัจจุบันจากจำนวน "บรรทัด"
   const totalPages = Math.ceil(allRows.length / itemsPerPage) || 1;
@@ -378,6 +474,78 @@ export default function ProductionCoverReport() {
             <select name="report_format" value={filters.report_format} onChange={handleFilterChange} className="w-full border border-blue-300 dark:border-blue-500/60 rounded-lg p-2 text-sm outline-none focus:border-blue-500 font-semibold text-blue-700 dark:text-blue-200 bg-blue-50 dark:bg-gray-700 transition-colors">
               <option value="1" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 1 (ปกติ)</option>
               <option value="2" className="bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">แบบที่ 2 (แยกชุดเลื่อย)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">ประเภทการชั่ง</label>
+            <select name="transaction_type_id" value={filters.transaction_type_id} onChange={handleFilterChange} disabled={isLoadingOptions} className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60 transition-colors">
+              <option value="">-- ทั้งหมด --</option>
+              {options?.transactionTypes?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">ประเภทไม้ท่อน</label>
+            <select name="log_wood_type_id" value={filters.log_wood_type_id} onChange={handleFilterChange} disabled={isLoadingOptions} className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60 transition-colors">
+              <option value="">-- ทั้งหมด --</option>
+              {options?.logWoodTypes?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">กลุ่มไม้ท่อน</label>
+            <select name="log_wood_eval_size_id" value={filters.log_wood_eval_size_id} onChange={handleFilterChange} disabled={isLoadingOptions} className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60 transition-colors">
+              <option value="">-- ทั้งหมด --</option>
+              {options?.logWoodEvalSizes?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <div className="flex flex-col z-20">
+            <label className="block text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">เจ้าหนี้ (รถไม้)</label>
+            <Select
+              options={displayTruckOptions}
+              value={selectedTruck}
+              onInputChange={(inputValue, { action }) => {
+                if (action === 'input-change') setTruckSearchText(inputValue);
+              }}
+              onMenuClose={() => setTruckSearchText('')}
+              onChange={(selected) => handleFilterChange({
+                target: { name: 'ws_customer_id', value: selected ? selected.value : '' }
+              })}
+              filterOption={null}
+              isDisabled={isLoadingOptions}
+              isClearable
+              isSearchable
+              placeholder="-- ค้นหา / ทั้งหมด --"
+              noOptionsMessage={() => "ไม่พบข้อมูล (หรือพิมพ์คำค้นหาเพิ่มเติม)"}
+              menuPortalTarget={document.body}
+              styles={{
+                control: (base) => ({
+                  ...base,
+                  minHeight: '38px',
+                  borderRadius: '0.5rem',
+                  borderColor: isDark ? '#4b5563' : '#d1d5db',
+                  backgroundColor: isDark ? '#374151' : '#ffffff',
+                  color: isDark ? '#f3f4f6' : '#111827',
+                  fontSize: '0.875rem',
+                  boxShadow: 'none',
+                  '&:hover': { borderColor: isDark ? '#6b7280' : '#9ca3af' }
+                }),
+                singleValue: (base) => ({ ...base, color: isDark ? '#f3f4f6' : '#111827' }),
+                input: (base) => ({ ...base, color: isDark ? '#f3f4f6' : '#111827' }),
+                menuPortal: (base) => ({ ...base, zIndex: 9999 }),
+                menu: (base) => ({ ...base, backgroundColor: isDark ? '#1f2937' : '#ffffff', fontSize: '0.875rem' }),
+                option: (base, state) => ({
+                  ...base,
+                  backgroundColor: state.isFocused ? (isDark ? '#374151' : '#f3f4f6') : 'transparent',
+                  color: isDark ? '#f3f4f6' : '#111827',
+                  '&:active': { backgroundColor: isDark ? '#4b5563' : '#e5e7eb' }
+                }),
+              }}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1 text-gray-700 dark:text-gray-300">กะการทำงาน (เวลา)</label>
+            <select name="saw_time_id" value={filters.saw_time_id} onChange={handleFilterChange} disabled={isLoadingOptions} className="w-full border border-gray-300 dark:border-gray-600 rounded-lg p-2 text-sm outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60 transition-colors">
+              <option value="">-- ทั้งหมด --</option>
+              {options?.sawTimes?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </div>
         </div>
@@ -480,6 +648,12 @@ export default function ProductionCoverReport() {
               </div>
             </div>
           )}
+
+          {/* ข้อความท้ายกระดาษ (แสดงทั้งหน้าเว็บและตอนสั่งพิมพ์) */}
+          <div className="mt-6 pt-2 border-t border-gray-300 dark:border-gray-600 flex justify-between items-center text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
+            <span>ออกรายงานโดย: {reportMeta.issuer} &nbsp;|&nbsp; วันที่พิมพ์: {reportMeta.printedAt} น.</span>
+            <span>หน้า {currentPage} / {totalPages}</span>
+          </div>
 
           {/* ปุ่มควบคุมหน้าเว็บ (ซ่อนเมื่อ Print) */}
           {totalPages > 1 && (

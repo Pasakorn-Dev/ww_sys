@@ -79,7 +79,7 @@ const masterController = {
                 const [oldWoodSizes] = await mysqlPool.query(`
                     SELECT 
                         id AS id_old, length, thick, type_id, width, wood_code, mil, ax_code, 
-                        is_active, is_special, pallet_quantity, wage, wage_sorting_cut_wood
+                        is_active, is_special, pallet_quantity, wage, wage_sorting_cut_wood, grade 
                     FROM wood_size
                 `);
 
@@ -100,7 +100,8 @@ const masterController = {
                         cleanBool(row.is_special, false),      
                         cleanInt(row.pallet_quantity),         
                         cleanFloat(row.wage),                  
-                        cleanFloat(row.wage_sorting_cut_wood)  
+                        cleanFloat(row.wage_sorting_cut_wood),
+                        row.grade || null
                     ]);
 
                     // หั่นข้อมูลเป็นก้อนๆ (Chunking) ก้อนละ 4,000 แถว ป้องกันข้อจำกัดของ PostgreSQL ที่รับตัวแปรต่อรอบได้จำกัด
@@ -112,7 +113,7 @@ const masterController = {
                         const upsertQuery = format(`
                             INSERT INTO master_wood_sizes (
                                 old_id, branch_id, length, thick, type_id, width, wood_code, mil, 
-                                ax_code, is_active, is_special, pallet_quantity, wage, wage_sorting_cut_wood
+                                ax_code, is_active, is_special, pallet_quantity, wage, wage_sorting_cut_wood, grade
                             ) 
                             VALUES %L 
                             ON CONFLICT (branch_id, old_id) -- ถ้าเจอรหัสเก่า+รหัสสาขา ซ้ำกัน ให้ทำสิ่งต่อไปนี้ (Upsert)
@@ -129,6 +130,7 @@ const masterController = {
                                 pallet_quantity = EXCLUDED.pallet_quantity,
                                 wage = EXCLUDED.wage,
                                 wage_sorting_cut_wood = EXCLUDED.wage_sorting_cut_wood,
+                                grade = EXCLUDED.grade,
                                 updated_at = CURRENT_TIMESTAMP
                         `, chunk);
 
